@@ -64,19 +64,22 @@ Motions (`fluid.json` → `motions`) are key lists for the character's root and 
 ## Timings
 
 Measured on an RTX 3090 (24 GB) with an i5-13600K, Blender 5.1.2: a 10 s clip at 30 fps, 1080x1920, `--quality normal
---engine eevee`, about 740,000 particles (a milk maze like the example, 2026-11-29).
+--engine eevee`, about 740,000 particles (a milk maze like the example, 2026-11-29). The processor's share is estimated
+from its load (`power.json`).
 
-| step | minutes | graphics card Wh |
-|---|---|---|
-| scene (Blender builds the set) | 0.04 | |
-| simulation (Warp, 70 substeps a frame) | 3.2 | 11.1 |
-| surfaces (splashsurf, on the processor) | 18.4 | 7.5 |
-| frames (EEVEE, 64 samples, about 1.7 s a frame) | 8.3 | 24.5 |
-| encode | 0.06 | |
-| **all** | **30** | **43.1** (average 88 W, peak 258 W) |
+| step | minutes | graphics card Wh | processor Wh (estimate) |
+|---|---|---|---|
+| scene (Blender builds the set) | 0.05 | 0.1 | 0.0 |
+| simulation (Warp, 70 substeps a frame) | 3.0 | 11.4 | 2.3 |
+| surfaces (splashsurf, on the processor) | 17.1 | 5.3 | 10.0 |
+| frames (EEVEE, 64 samples, about 1.6 s a frame) | 7.8 | 24.1 | 3.9 |
+| encode | 0.05 | 0.0 | 0.0 |
+| **all** | **28** | **40.9** (average 89 W, peak 253 W) | **16.3** |
 
-The surfaces step is the slow one: splashsurf runs on the processor (2 workers) while the card waits. Fewer particles
-(`draft`) or a bigger `"mesh": {"cube_size"}` in video/fluid.json shortens it most. Cycles was not timed on this scene.
+The surfaces step is the slow one: splashsurf runs on the processor while the graphics card waits, and with its 2
+worker processes (`"mesh_workers": 2` in video/fluid.py) only about a fifth of a 20-thread chip is busy. More workers
+(not yet tried), fewer particles (`draft`) or a bigger `"mesh": {"cube_size"}` in video/fluid.json would shorten it.
+Cycles was not timed on this scene.
 
 ## Licences
 
