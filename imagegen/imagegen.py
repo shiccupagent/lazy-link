@@ -126,7 +126,11 @@ def send(files, ps1, want, name, out, timeout, sh=None, warm=False, secrets=()):
 def stage(src, dst, seen):
     """Put src in the job folder as dst: a hard link (no extra disk; pcjob only reads it to build the tar), or a copy
     when the temp folder is on another disk, or when this job already holds the same file under another name (tar
-    would store the second as a link entry, and the PC gets plain files today). seen: (device, inode) already linked."""
+    would store the second as a link entry, and the PC gets plain files today). seen: (device, inode) already linked.
+    Several asks that share one input stage it to the same place: the first puts it there, the rest find it there
+    (2026-11-29: copying onto its own hard link raised SameFileError)."""
+    if os.path.exists(dst) and os.path.samefile(src, dst):
+        return
     st = os.stat(src)
     key = (st.st_dev, st.st_ino)
     if key not in seen:

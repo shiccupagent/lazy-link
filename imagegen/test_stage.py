@@ -30,6 +30,17 @@ class Stage(unittest.TestCase):
         self.assertNotEqual(os.stat(self.tmp / "job" / "b.bin").st_ino, os.stat(self.src).st_ino)   # tar: no link entry
         self.assertEqual((self.tmp / "job" / "b.bin").read_bytes(), self.src.read_bytes())
 
+    def test_the_same_input_twice_in_one_place(self):
+        # several asks sharing one picture each stage it to the same job path (imagegen make with 2+ seeds)
+        seen = set()
+        for _ in range(3):
+            imagegen.stage(self.src, self.tmp / "job" / "a.bin", seen)
+        self.assertEqual(os.stat(self.tmp / "job" / "a.bin").st_ino, os.stat(self.src).st_ino)
+        with mock.patch("os.link", side_effect=OSError(18, "Cross-device link")):   # copied, then asked again
+            imagegen.stage(self.src, self.tmp / "job" / "b.bin", set())
+            imagegen.stage(self.src, self.tmp / "job" / "b.bin", set())
+        self.assertEqual((self.tmp / "job" / "b.bin").read_bytes(), self.src.read_bytes())
+
     def test_copies_when_a_link_is_refused(self):
         with mock.patch("os.link", side_effect=OSError(18, "Cross-device link")):
             imagegen.stage(self.src, self.tmp / "job" / "a.bin", set())
