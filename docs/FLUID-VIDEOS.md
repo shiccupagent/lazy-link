@@ -1,0 +1,84 @@
+# Liquid videos (video/fluid.py)
+
+A short vertical clip of a liquid flooding a little maze, with a character standing in it: the kind of fluid-sim clip
+that does well as a Short. A CPU fluid bake of a clip like this takes hours; here the liquid is simulated on the PC's
+NVIDIA graphics card in minutes, and the whole clip (sim, surface, render, encode) is one command.
+
+```bash
+./video/fluid.py video/examples/fluid-milk-maze.json --check                    # plan only: grid, particles, steps
+./video/fluid.py video/examples/fluid-milk-maze.json --out out/milk --layout    # three stills, no liquid (about a minute)
+./video/fluid.py video/examples/fluid-milk-maze.json --out out/milk --quality draft   # a quick look
+./video/fluid.py video/examples/fluid-milk-maze.json --out out/milk             # the clip (normal quality)
+./video/fluid.py video/examples/fluid-milk-maze.json --out out/milk --engine eevee   # the same, drawn with EEVEE (fast)
+./video/fluid.py video/examples/fluid-milk-maze.json --plan plan.json           # the planned set as JSON, for other renderers
+```
+
+You get `preview.mp4` (half size), `sheet.jpg` (ten frames, 5x2), `poster.jpg`, `result.json` and the logs. The
+full-size MP4 (1080x1920, 30 fps, H.264) goes into the PC's media store, named like `pcjob put` names files;
+`result.json` says `"video": "media:<name>"`. `--full` brings it back too. Particle and mesh files (several GB for a
+10 s clip) stay in the job's folder on the PC and are deleted with the job.
+
+## What happens on the PC
+
+| Step | Tool | Notes |
+|---|---|---|
+| character | Blender | a `.blend` is appended, a `.glb` imported, or a build script runs (`-P script.py`) and its result is saved |
+| set | Blender (`pc/fluid_blender.py`, stage `scene`) | glossy maze walls with bevelled edges, the slab, a pebble ground, sky and sun, the camera; the character is scaled to `height`, put on its spot, animated, and its mesh is exported at every frame for the liquid to hit |
+| liquid | NVIDIA Warp (`pc/fluid_sim.py`) | MLS-MPM on the GPU: weakly compressible, viscous; the maze is an exact box distance field, the character a triangle mesh refitted every substep (winding-number inside test, so open meshes work) |
+| surface | splashsurf (`pysplashsurf`) | one smoothed triangle mesh per frame, made in two worker processes while the sim is still running |
+| frames | Blender Cycles, or EEVEE with `--engine eevee` | Cycles: OptiX (CUDA, Metal or CPU elsewhere), adaptive sampling, Open Image Denoise on the GPU, persistent data. EEVEE: screen-space ray tracing and global light, soft shadows; much faster, a little less real. Both AgX Medium High Contrast |
+| video | ffmpeg | NVENC when the PC has it (else x264), plus the preview, sheet and poster |
+
+`pc/fluid_run.py` runs the steps and times each one (`result.json` → `timings`, and `clock` with each step's start and
+end). While it runs the PC logs the graphics card's power draw (nvidia-smi) and the processor's load (typeperf);
+`power.json` beside the results gives the watt-hours, in all and by step (`video/power.py`; the processor's share is an
+estimate from its load, since Windows has no standard power reading for it). The solver's Python packages live in
+their own venv on the PC (`video/fluid.json` → `pip`); the first job installs them, and changing the pins reinstalls.
+
+## The scene file
+
+The full format is in the docstring of `video/fluid.py`; `video/examples/fluid-milk-maze.json` is a complete one.
+Maze rows use `#` for wall blocks, `.` or a space for open floor, `~` for floor that starts under liquid, and letters for
+named spots (`S` where a pipe pours, `C` where the character stands). Quality levels (`fluid.json`):
+
+| quality | grid cell | particle spacing | Cycles samples | EEVEE samples | render size |
+|---|---|---|---|---|---|
+| draft | 10 mm | 5 mm | 16 | 16 | 540x960 |
+| normal | 6 mm | 3 mm | 48 | 64 | 1080x1920 |
+| high | 4.5 mm | 2.25 mm | 96 | 128 | 1080x1920 |
+
+Liquids (`fluid.json` → `liquids`) carry the solver's numbers (viscosity in Pa*s, density, how much a stretched surface
+pulls back, friction on walls) and the look (colour, roughness, coat, subsurface, see-through and its absorption).
+Motions (`fluid.json` → `motions`) are key lists for the character's root and for Rigify-style bone names (`spine`,
+`chest`, `neck`, `head`, ...), looped; a file's own action plays with `"action": "<name>"`.
+
+## Tips
+
+- Check the camera with `--layout` before a full run; it costs about a minute.
+- Real scale matters: liquid at the scale of a cat or a teddy bear splashes in big drops, which is the look these clips
+  have. Keep the character 0.25-0.4 m tall and maze cells about 0.1-0.15 m.
+- A pipe that pours fast needs a stiffer liquid: the sound speed is set from the fastest inflow or fall, so substeps grow
+  with it. `--check` prints the step count before anything is sent.
+- The character's collision mesh is every mesh in it (hair curves are not); `no_collide` drops parts by name.
+
+## Timings
+
+Measured on an RTX 3090 (24 GB) with an i5-13600K, Blender 5.1.2: a 10 s clip at 30 fps, 1080x1920, `--quality normal
+--engine eevee`, about 740,000 particles (a milk maze like the example, 2026-11-29).
+
+| step | minutes | graphics card Wh |
+|---|---|---|
+| scene (Blender builds the set) | 0.04 | |
+| simulation (Warp, 70 substeps a frame) | 3.2 | 11.1 |
+| surfaces (splashsurf, on the processor) | 18.4 | 7.5 |
+| frames (EEVEE, 64 samples, about 1.7 s a frame) | 8.3 | 24.5 |
+| encode | 0.06 | |
+| **all** | **30** | **43.1** (average 88 W, peak 258 W) |
+
+The surfaces step is the slow one: splashsurf runs on the processor (2 workers) while the card waits. Fewer particles
+(`draft`) or a bigger `"mesh": {"cube_size"}` in video/fluid.json shortens it most. Cycles was not timed on this scene.
+
+## Licences
+
+NVIDIA Warp: Apache-2.0. splashsurf / pysplashsurf: MIT. numpy: BSD. Blender: GPL (a tool; the frames you render are
+yours). All free for commercial use; nothing here is paid or non-commercial.

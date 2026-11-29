@@ -19,6 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "imagegen"))
 import imagegen  # noqa: E402  (the job sender: wake, upload, run, fetch and sleep live there)
+import power  # noqa: E402  (the PC logs its power draw while it draws; summarized here)
 
 PAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.html?")  # goes into the PC's script unquoted
 MAX_FILES = 300   # the PC gets the whole page folder; a bigger folder is probably the wrong one
@@ -29,13 +30,19 @@ MAX_FILES = 300   # the PC gets the whole page folder; a bigger folder is probab
 JOB_PS1 = r"""$ErrorActionPreference = 'Continue'
 if (-not $env:FFMPEG) { Write-Output 'webvideo: ffmpeg not found on the PC (the job runner looks in C:\lazylink\tools\ffmpeg\bin and C:\Program Files\ffmpeg\bin)'; exit 3 }
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Output 'webvideo: Node.js 22 or newer is not on the PC (install it from nodejs.org)'; exit 3 }
+__POWER_START__
 $query = (Get-Content query.txt -Raw).Trim()
 & node render.mjs page "$env:RENDER_OUT\work" __SECS__ __FPS__ __W__ __H__ __PAGE__ $query 2>&1 | ForEach-Object { "$_" }
-if ($LASTEXITCODE -ne 0) { Write-Output "webvideo: rendering failed (exit $LASTEXITCODE)"; exit 1 }
-$enc = @('-c:v', 'h264_nvenc', '-preset', 'p6', '-cq', '19')
-if (-not (& $env:FFMPEG -hide_banner -encoders 2>$null | Select-String -SimpleMatch 'h264_nvenc')) { $enc = @('-c:v', 'libx264', '-preset', 'medium', '-crf', '18') }
-& $env:FFMPEG -v error -y -framerate __FPS__ -i "$env:RENDER_OUT\work\frames\f%05d.jpg" @enc -pix_fmt yuv420p -movflags +faststart "$env:RENDER_OUT\video.mp4"
-if ($LASTEXITCODE -ne 0) { Write-Output "webvideo: encoding failed (exit $LASTEXITCODE)"; exit 1 }
+$rc = $LASTEXITCODE; $erc = 0
+if ($rc -eq 0) {
+  $enc = @('-c:v', 'h264_nvenc', '-preset', 'p6', '-cq', '19')
+  if (-not (& $env:FFMPEG -hide_banner -encoders 2>$null | Select-String -SimpleMatch 'h264_nvenc')) { $enc = @('-c:v', 'libx264', '-preset', 'medium', '-crf', '18') }
+  & $env:FFMPEG -v error -y -framerate __FPS__ -i "$env:RENDER_OUT\work\frames\f%05d.jpg" @enc -pix_fmt yuv420p -movflags +faststart "$env:RENDER_OUT\video.mp4"
+  $erc = $LASTEXITCODE
+}
+__POWER_STOP__
+if ($rc -ne 0) { Write-Output "webvideo: rendering failed (exit $rc)"; exit 1 }
+if ($erc -ne 0) { Write-Output "webvideo: encoding failed (exit $erc)"; exit 1 }
 & $env:FFMPEG -v error -y -i "$env:RENDER_OUT\work\frames\f__MID__.jpg" "$env:RENDER_OUT\still.png"
 Remove-Item -Recurse -Force "$env:RENDER_OUT\work"
 exit 0
@@ -122,7 +129,8 @@ def main():
         files.append((about, "about.json"))
         result = Path(td) / "result"
         result.mkdir()
-        marks = dict(SECS=f"{a.seconds:g}", FPS=a.fps, W=w, H=h, PAGE=page.name, MID=f"{frames // 2:05d}")
+        marks = dict(SECS=f"{a.seconds:g}", FPS=a.fps, W=w, H=h, PAGE=page.name, MID=f"{frames // 2:05d}",
+                     POWER_START=power.PS_START.strip(), POWER_STOP=power.PS_STOP.strip())
         try:
             imagegen.send(files, fill(JOB_PS1, marks), [], "web-video", result, a.timeout, sh=fill(JOB_SH, marks))
         except SystemExit:
@@ -136,6 +144,15 @@ def main():
             sys.exit("webvideo: the PC finished without a video; the log above says why")
         shutil.copy2(video, out / f"{name}.mp4")
         shutil.copy2(still, out / f"{name}.png")
+        if (result / "_log.txt").is_file():   # the filming log: the graphics chip it used and what the page said
+            shutil.copy2(result / "_log.txt", out / f"{name}.log.txt")
+        pw = power.summarize(result)
+        if pw.get("samples", {}).get("gpu") or pw.get("samples", {}).get("cpu"):
+            (out / f"{name}.power.json").write_text(json.dumps(pw, indent=1))
+            g, c = pw.get("gpu"), pw.get("cpu_estimate")
+            print("power: " + ", ".join(x for x in (
+                g and f"graphics card {g['wh']} Wh over {g['seconds']:.0f} s (average {g['avg_w']} W, peak {g['peak_w']} W)",
+                c and f"processor about {c['wh']} Wh (estimated from its load)") if x))
     print(f"{out / (name + '.mp4')}  {frames} frames, {a.seconds:g} s at {a.fps} fps, {w}x{h}")
     print(f"{out / (name + '.png')}  still (middle frame)")
 

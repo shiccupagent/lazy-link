@@ -9,7 +9,8 @@
 ./video/webvideo.py my-scene/index.html --out out/ --query "speed=2&theme=dark" --name scene-fast
 ```
 
-Results: `out/<name>.mp4` (H.264) and `out/<name>.png` (the middle frame). The name defaults to the page's file name.
+Results: `out/<name>.mp4` (H.264), `out/<name>.png` (the middle frame) and `out/<name>.log.txt` (the filming log: the
+graphics chip Chrome used, and the page's console warnings, errors and first log lines). The name defaults to the page's file name.
 
 | Option | Default | Notes |
 |---|---|---|
@@ -47,6 +48,14 @@ The Windows job (`job.ps1`) and the Linux/Mac job (`job.sh`) run the same steps.
 webvideo.py sends the page folder and `render.mjs` through the Lazy Link job sender (`imagegen.send`, the same path the image jobs use), so the PC is woken and put back to sleep as usual. The PC script runs `render.mjs`, which starts Chrome with a throwaway profile and saves one JPEG per frame, then ffmpeg encodes them. Chrome and the profile are removed when the job ends, including when it is stopped by SIGTERM or SIGINT.
 
 Frame count is `round(seconds * fps)`.
+
+On Windows the job also logs the graphics card's power draw and the processor's load while it renders and encodes;
+`<name>.power.json` beside the video gives the watt-hours (`video/power.py`). Pages may use WebGL or WebGPU (Chrome is
+started with WebGPU allowed). On a Windows PC the job's Chrome draws WebGPU on the graphics card but leaves a WebGPU
+canvas out of its screenshots, and a `drawImage` copy of it comes back empty too. A WebGPU page that is filmed reads each
+frame back instead: right after drawing, in the same task, `copyTextureToBuffer` from `context.getCurrentTexture()`
+(three.js sets the canvas up with `COPY_SRC`), `mapAsync`, then `putImageData` into a plain 2D canvas on top of the page.
+The CPU fallback is WebGL only.
 
 ## If it fails
 

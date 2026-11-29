@@ -119,6 +119,7 @@ python3 imagegen/bake.py model.glb --out out/bake/ --mode full               # l
 ./local/local.py transcribe talk.m4a --out out/                              # .txt, .srt, word timings
 ./mac/pcjob run my-job-folder --fetch out/                                   # anything else: a folder with a job.ps1
 ./video/webvideo.py video/examples/spin.html --out out/ --seconds 6          # animated web page -> .mp4 + .png (docs/WEB-TO-VIDEO.md)
+./video/fluid.py video/examples/fluid-milk-maze.json --out out/milk/         # milk floods a little maze: GPU fluid sim + Cycles (docs/FLUID-VIDEOS.md)
 python3 imagegen/audio_check.py out/sounds/ --fix out/game/                 # is a sound harsh? soundboard to listen to; --fix writes game-ready copies
 python3 imagegen/audio_check.py out/sounds/ --fix out/game/ --loop engine --music theme   # engine hum and theme repeat with no dip at the loop point; theme stays stereo
 python3 imagegen/pick_sounds.py out/takes/ --ref liked.wav --dest out/picks/  # keep the best takes that sound like your reference clips
@@ -244,6 +245,20 @@ extra image or answer is quick. One job with 50 asks beats 50 jobs with one. On 
 keeps ComfyUI running for 10 minutes after a job, so the next picture or sound job starts at once
 (`LAZY_WARM=0` turns that off).
 
+### Liquid videos: milk floods a little maze (Windows PC)
+```bash
+./video/fluid.py video/examples/fluid-milk-maze.json --check                 # plan it here: grid, particles, steps
+./video/fluid.py video/examples/fluid-milk-maze.json --out out/milk/ --layout  # three stills, no liquid: check the camera
+./video/fluid.py video/examples/fluid-milk-maze.json --out out/milk/          # the clip
+./video/fluid.py video/examples/fluid-milk-maze.json --out out/milk/ --engine eevee   # the same, drawn with EEVEE: faster
+```
+One small JSON file sets the maze (rows of `#` walls and open floor), the liquid (milk, water, juice, chocolate, honey,
+slime, paint, or your own numbers), where it pours in, an optional character (a `.blend`, a `.glb`, or a Blender
+script that builds one) and its motion, the camera and the light. The PC simulates the liquid on its graphics card
+(NVIDIA Warp), turns it into a surface each frame (splashsurf) and renders 1080x1920 frames in Blender Cycles. You get a
+half-size preview, a frame sheet and a poster; the full-size MP4 stays in the PC's media store (`--full` brings it
+back too). Details, the scene format and timings: [docs/FLUID-VIDEOS.md](docs/FLUID-VIDEOS.md).
+
 ## Run big jobs when electricity is cheap (optional)
 If your power company charges less at night, put the cheap hours in `config.json`:
 `"cheap_hours": ["23:00-07:00"]`. Then `LAZY_CHEAP=1 ./imagegen/imagegen.py run ...` (or `pcjob run --cheap`)
@@ -312,6 +327,7 @@ More: [docs/FAQ.md](docs/FAQ.md) (for example, how to let your AI organise your 
 | Video | Wan 2.2 TI2V 5B | Apache-2.0 |
 | Chat | Qwen3-30B-A3B, gpt-oss-20b | Apache-2.0 |
 | Speech-to-text | Whisper large-v3 (faster-whisper) | MIT |
+| Liquid videos (not AI) | NVIDIA Warp (the fluid solver), splashsurf (the surface), Blender (the render) | Apache-2.0, MIT, GPL (a tool: what you render with it is yours) |
 
 Every file comes from the maker's official repository (or ComfyUI's official repack) and is checked
 against its size and sha256 before use. This repo's own code is MIT.

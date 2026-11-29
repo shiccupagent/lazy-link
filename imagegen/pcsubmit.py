@@ -16,6 +16,7 @@ import importlib.util
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -32,6 +33,11 @@ def load_imagegen():
 
 def submit(ig, files, ps1, out, timeout, wait, name, label, on_fail=None):
     pc = ig.load_pcjob()
+    t = pc.quiet_until()
+    if t:   # a `pcjob quiet` hold: wait it out without touching the PC, like `pcjob run` does
+        print(f"{label}: holding until {t:%H:%M} (pcjob quiet), then sending", flush=True)
+        while pc.quiet_until():
+            time.sleep(30)
     woke = pc.wake()
     job_id = None
     busy = False

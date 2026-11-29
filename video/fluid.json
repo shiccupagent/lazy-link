@@ -1,0 +1,378 @@
+{
+  "_doc": "video/fluid.py settings: the PC's Python packages (pinned; a change reinstalls the venv), quality levels, liquids and motions. Licences: NVIDIA Warp (warp-lang) Apache-2.0, splashsurf (pysplashsurf) MIT, numpy BSD, Blender GPL (a tool; renders made with it are yours). All free for commercial use.",
+  "venv": "tools\\fluid-venv",
+  "python": "3.12",
+  "pip": [
+    "warp-lang==1.19.0",
+    "pysplashsurf>=0.14.0,<0.15",
+    "numpy>=2.1,<3"
+  ],
+  "quality": {
+    "_doc": "dx = the liquid's grid spacing (particles sit dx/2 apart); samples = Cycles samples per pixel before denoising; percent = render size.",
+    "draft": {
+      "dx": 0.01,
+      "samples": 16,
+      "percent": 50,
+      "eevee_samples": 16
+    },
+    "normal": {
+      "dx": 0.006,
+      "samples": 48,
+      "percent": 100,
+      "eevee_samples": 64
+    },
+    "high": {
+      "dx": 0.0045,
+      "samples": 96,
+      "percent": 100,
+      "eevee_samples": 128
+    }
+  },
+  "solver": {
+    "_doc": "cfl: fraction of a grid cell a pressure wave crosses per substep. sound_speed (m/s) is at least this, and 4x the fastest inflow or fall; higher = less squashy liquid, more substeps.",
+    "cfl": 0.4,
+    "sound_speed_min": 5.0
+  },
+  "mesh": {
+    "_doc": "splashsurf settings, in multiples of the particle radius (radius_of_spacing x the particle spacing).",
+    "radius_of_spacing": 0.6,
+    "smoothing_length": 2.0,
+    "cube_size": 0.9,
+    "iso": 0.6,
+    "smoothing_iters": 20,
+    "drop_particles": true
+  },
+  "liquids": {
+    "_doc": "viscosity in Pa*s (the solver), density in kg/m^3, tension = how much a stretched surface may pull back (0 = splashes break into drops freely), friction on solids; the rest is the Cycles look.",
+    "milk": {
+      "colour": "#f8f6f0",
+      "viscosity": 0.003,
+      "density": 1030,
+      "tension": 0.06,
+      "friction": 0.15,
+      "roughness": 0.1,
+      "ior": 1.35,
+      "coat": 0.6,
+      "subsurface": 0.4,
+      "subsurface_radius": [
+        1.0,
+        0.82,
+        0.6
+      ],
+      "subsurface_scale": 0.004
+    },
+    "water": {
+      "colour": "#e8f4ff",
+      "viscosity": 0.001,
+      "density": 1000,
+      "tension": 0.03,
+      "friction": 0.05,
+      "roughness": 0.0,
+      "ior": 1.333,
+      "transmission": 1.0,
+      "absorption": 0.6
+    },
+    "juice": {
+      "colour": "#ff8a1c",
+      "viscosity": 0.002,
+      "density": 1050,
+      "tension": 0.05,
+      "friction": 0.1,
+      "roughness": 0.03,
+      "ior": 1.35,
+      "transmission": 0.7,
+      "absorption": 25.0
+    },
+    "chocolate": {
+      "colour": "#3d1f0e",
+      "viscosity": 1.5,
+      "density": 1300,
+      "tension": 0.15,
+      "friction": 0.4,
+      "roughness": 0.18,
+      "ior": 1.45,
+      "subsurface": 0.15,
+      "subsurface_radius": [
+        1.0,
+        0.5,
+        0.3
+      ],
+      "subsurface_scale": 0.002
+    },
+    "honey": {
+      "colour": "#e89a1a",
+      "viscosity": 8.0,
+      "density": 1420,
+      "tension": 0.2,
+      "friction": 0.6,
+      "roughness": 0.02,
+      "ior": 1.5,
+      "transmission": 1.0,
+      "absorption": 40.0
+    },
+    "slime": {
+      "colour": "#69e64a",
+      "viscosity": 20.0,
+      "density": 1100,
+      "tension": 0.3,
+      "friction": 0.6,
+      "roughness": 0.12,
+      "ior": 1.4,
+      "transmission": 0.6,
+      "subsurface": 0.4,
+      "subsurface_scale": 0.01
+    },
+    "paint": {
+      "colour": "#2a6df4",
+      "viscosity": 0.6,
+      "density": 1300,
+      "tension": 0.12,
+      "friction": 0.3,
+      "roughness": 0.22,
+      "ior": 1.45
+    }
+  },
+  "motions": {
+    "_doc": "Motion presets a scene names with \"motion\": \"<name>\". root = whole-body offsets at the feet (loc in m, rot in degrees); bones = Rigify-style bone names, rotations in degrees in each bone's own axes. Bones a rig lacks are skipped with a warning.",
+    "breathe": {
+      "loop": 3.0,
+      "keys": [
+        {
+          "t": 0.0,
+          "root": {
+            "loc": [
+              0,
+              0,
+              0
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "t": 1.5,
+          "root": {
+            "loc": [
+              0,
+              0,
+              0.004
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "t": 3.0,
+          "root": {
+            "loc": [
+              0,
+              0,
+              0
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      ]
+    },
+    "sip": {
+      "loop": 2.6,
+      "keys": [
+        {
+          "t": 0.0,
+          "root": {
+            "loc": [
+              0,
+              0,
+              0
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ]
+          },
+          "bones": {
+            "spine": [
+              0,
+              0,
+              0
+            ],
+            "chest": [
+              0,
+              0,
+              0
+            ],
+            "neck": [
+              0,
+              0,
+              0
+            ],
+            "head": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "t": 0.9,
+          "root": {
+            "loc": [
+              0,
+              0,
+              -0.01
+            ],
+            "rot": [
+              -14,
+              0,
+              0
+            ]
+          },
+          "bones": {
+            "spine": [
+              18,
+              0,
+              0
+            ],
+            "chest": [
+              14,
+              0,
+              0
+            ],
+            "neck": [
+              20,
+              0,
+              0
+            ],
+            "head": [
+              18,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "t": 1.3,
+          "root": {
+            "loc": [
+              0,
+              0,
+              -0.012
+            ],
+            "rot": [
+              -16,
+              0,
+              0
+            ]
+          },
+          "bones": {
+            "spine": [
+              20,
+              0,
+              0
+            ],
+            "chest": [
+              16,
+              0,
+              0
+            ],
+            "neck": [
+              24,
+              0,
+              0
+            ],
+            "head": [
+              10,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "t": 1.7,
+          "root": {
+            "loc": [
+              0,
+              0,
+              -0.01
+            ],
+            "rot": [
+              -14,
+              0,
+              0
+            ]
+          },
+          "bones": {
+            "spine": [
+              18,
+              0,
+              0
+            ],
+            "chest": [
+              14,
+              0,
+              0
+            ],
+            "neck": [
+              20,
+              0,
+              0
+            ],
+            "head": [
+              18,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "t": 2.6,
+          "root": {
+            "loc": [
+              0,
+              0,
+              0
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ]
+          },
+          "bones": {
+            "spine": [
+              0,
+              0,
+              0
+            ],
+            "chest": [
+              0,
+              0,
+              0
+            ],
+            "neck": [
+              0,
+              0,
+              0
+            ],
+            "head": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

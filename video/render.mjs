@@ -79,7 +79,7 @@ async function main(software = false) {
   let chromeError = null;
   // software: Chrome's own CPU renderer (SwiftShader), for when the graphics card gives this session no WebGL
   const gpuFlags = software ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
-    : ['--force_high_performance_gpu', '--ignore-gpu-blocklist', '--enable-gpu'];
+    : ['--force_high_performance_gpu', '--ignore-gpu-blocklist', '--enable-gpu', '--enable-unsafe-webgpu'];
   const chrome = spawn(chromePath, ['--headless=new', '--mute-audio', ...gpuFlags,
     `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--no-first-run', 'about:blank'],
   { stdio: 'ignore' });
@@ -104,10 +104,16 @@ async function main(software = false) {
     let id = 0;
     const waiting = new Map();
     const pageErrors = [];   // the page's own errors, shown if it never gets ready
+    const pageNotes = [];    // its console warnings and errors (and its first log lines), printed after the frames
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (m.method === 'Runtime.exceptionThrown') { const d = m.params.exceptionDetails; pageErrors.push(d.exception?.description || d.text); }
-      if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') pageErrors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+      if (m.method === 'Runtime.consoleAPICalled') {
+        const { type } = m.params, text = m.params.args.map((a) => a.value ?? a.description).join(' ');
+        if (type === 'error') pageErrors.push(text);
+        if (type === 'error' || type === 'warning' || (type === 'log' && pageNotes.filter((n) => n.startsWith('log')).length < 10)) pageNotes.push(`${type}: ${text}`.slice(0, 600));
+      }
+      if (m.method === 'Runtime.exceptionThrown') pageNotes.push(`exception: ${m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text}`.slice(0, 600));
       if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') pageErrors.push(`${m.params.entry.text} ${m.params.entry.url || ''}`);
       const done = waiting.get(m.id); if (done) { waiting.delete(m.id); done(m); }
     };
@@ -150,6 +156,7 @@ async function main(software = false) {
       writeFileSync(join(dir, `f${String(f).padStart(5, '0')}.jpg`), Buffer.from(shot.result.data, 'base64'));
     }
     console.log(`rendered ${frames} frames (${secs} s at ${fps} fps, ${width}x${height})`);
+    if (pageNotes.length) console.log(`the page said:\n  ${pageNotes.slice(0, 40).join('\n  ')}`);
   } finally {
     ws?.close();
     server.close();

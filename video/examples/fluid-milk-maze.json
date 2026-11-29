@@ -1,0 +1,30 @@
+{
+ "_doc": "video/fluid.py example: milk pours into a glossy green maze from two pipes and floods the middle room. Add a \"character\" (see fluid.py) to put someone in the room; \"C\" marks its spot.",
+ "name": "milk-maze",
+ "seconds": 10,
+ "quality": "normal",
+ "maze": {
+  "cell": 0.12, "wall_height": 0.09, "bevel": 0.006, "colour": "#46b41e", "gloss": 0.85,
+  "rows": [
+   "#############",
+   "#S......#...#",
+   "######.##.#.#",
+   "#......#..#.#",
+   "#.####...##.#",
+   "#.#.......#.#",
+   "#.#..C....#.#",
+   "#.#.......#.#",
+   "#.###.#####.#",
+   "#...#.#.....#",
+   "###.#...###.#",
+   "#T........#.#",
+   "#############"
+  ]
+ },
+ "liquid": "milk",
+ "emitters": [
+  {"at": "S", "z": 0.06, "radius": 0.035, "velocity": [0.9, 0, -0.15], "start": 0.0, "end": 7.0},
+  {"at": "T", "z": 0.06, "radius": 0.03, "velocity": [0.8, 0, -0.1], "start": 2.0, "end": 8.0}
+ ],
+ "light": {"sun": [210, 38], "strength": 3.0, "sky": 0.4, "exposure": -0.8}
+}

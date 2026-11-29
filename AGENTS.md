@@ -45,6 +45,13 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   free, 1 busy, 2 down, 75 quiet hold): run the test on this computer when it is not. `run --lane` exits 75 when the
   lane is down. `pcjob list` shows the main jobs plus a `test lane:` line; `list --lane test` shows that lane's jobs.
 - `./video/webvideo.py PAGE.html --out DIR [--query "a=1"] [--seconds 6] [--fps 30] [--size 1920x1080]`: animated web page to .mp4 + .png, rendered on the PC (docs/WEB-TO-VIDEO.md).
+- `./video/fluid.py SCENE.json --out DIR [--quality draft|normal|high] [--seconds S] [--layout] [--full] [--check]`: a liquid
+  flooding a maze around a character, as a 1080x1920 clip (Windows PC): MLS-MPM fluid on the GPU (NVIDIA Warp), splashsurf
+  surfaces, Blender Cycles (OptiX, denoised), or EEVEE with `--engine eevee` (faster, a little less real). DIR gets preview.mp4
+  (half size), sheet.jpg, poster.jpg, power.json (watt-hours) and result.json, whose
+  `"video": "media:<name>"` is the full MP4 in the PC's media store (`--full` also fetches it). `--layout` = three stills
+  without liquid to check the camera first. Scene format: the script's docstring; example video/examples/fluid-milk-maze.json;
+  notes and timings docs/FLUID-VIDEOS.md. Look at the sheet before using a clip.
 - `./voice/install.py [--script FILE]`: the walk-up voice recorder on a Windows PC ("Record voices" desktop icon).
   `./voice/clone.py --setup` once, then `./voice/clone.py [--only ID,...]`: AI copies of the recorded voices (Chatterbox, offline
   on the PC; Whisper checks every take, misread ones never become the reference, and the lines with the least vocal fry go first).

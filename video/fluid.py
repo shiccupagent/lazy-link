@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""fluid - a short vertical video of a liquid flooding a little maze around a character, simulated and rendered on
+the PC's NVIDIA graphics card. One small scene file in, a finished clip out, in minutes rather than the hours a
+CPU fluid bake takes.
+
+  ./video/fluid.py SCENE.json --out DIR [--quality draft|normal|high] [--engine cycles|eevee] [--seconds S] [--layout] [--full]
+                   [--check] [--plan FILE] [--name NAME] [--timeout S] [--wait S]
+
+  --check    plan the scene here and print its size and step counts; nothing is sent
+  --plan     write the planned scene (every position in world metres, z up) to FILE and stop; another renderer, such
+             as a web page, can build the same set from it
+  --layout   the set, the character and the camera only: three stills without liquid (about a minute), to check
+             the framing before a full run
+  --full     also bring the full-size MP4 back (it always goes into the PC's media store)
+  --engine   cycles (path traced with OptiX and the denoiser, the default) or eevee (Blender's real-time renderer:
+             screen-space reflections and light, much faster, a little less real)
+
+DIR gets preview.mp4 (half size), sheet.jpg (10 frames, 5x2), poster.jpg, result.json (timings, particle and
+triangle counts, and "video": "media:<name>", the full-size MP4 in the PC's media store, ready for a cut list) and
+the logs. Windows PC only for now; Blender and ffmpeg must be on the PC, and the first run installs the solver's
+Python packages (video/fluid.json, about 300 MB).
+
+How it works (video/pc/): Blender builds the set and exports the character's moving mesh (fluid_blender.py); an
+MLS-MPM fluid runs on the graphics card with NVIDIA Warp (fluid_sim.py, Apache-2.0); splashsurf (MIT) turns each
+frame's particles into a surface; Cycles renders it with OptiX and the denoiser; ffmpeg makes the MP4
+(fluid_run.py runs the steps and times each one). All free for commercial use.
+
+The scene file (JSON; numbers in metres, seconds and degrees; video/examples/fluid-milk-maze.json is a full one):
+  "name"      the clip's name
+  "seconds", "fps" (30), "size" ([1080, 1920]), "quality" ("normal"), "seed"
+  "maze"      {"rows": [...], "cell": 0.12, "wall_height": 0.09, "bevel": 0.006, "colour": "#46b41e", "gloss": 0.85,
+               "margin": 0.4, "spill": 0.1}. In rows, # is a wall block, . or space is open floor, ~ is open floor
+               that starts under liquid ("pool" deep), and a letter marks a named open spot. Row 0 is the far side.
+  "liquid"    a name from video/fluid.json "liquids" (milk, water, juice, chocolate, honey, slime, paint), or
+               {"type": "milk", "colour": "#...", "viscosity": 0.01, ...} to change any of its numbers
+  "emitters"  where liquid comes from, any number of:
+               {"at": "S", "z": 0.05, "velocity": [0.9, 0, 0], "radius": 0.035, "start": 0, "end": 6}
+                 a pipe: a disk (or "shape": "rect", "size": [w, h]) pouring at that speed; "at" is a spot letter
+                 or [x, y, z]; "offset" [dx, dy, dz] moves it
+               {"type": "block", "cells": "R", "depth": 0.1, "start": 0} or {"type": "block", "min": [...], "max": [...]}
+                 a box of liquid dropped in at "start" (a dam to break)
+  "pool"      depth of the ~ cells at the start (default a third of the wall height)
+  "character" {"file": "bear.blend" | "bear.glb", "at": "C", "height": 0.32, "facing": 0, "motion": "sip",
+               "action": null, "exclude": ["Backdrop"], "no_collide": []}
+               or "build": {"script": "make_bear.py", "files": ["rig.py"], "args": ["--shots", "none"]} in place of
+               "file": a Blender script that makes the character on the PC (run with -P, then saved). Paths are
+               relative to the scene file. "motion" is a name from fluid.json "motions" or {"loop": s, "keys": [...]}.
+               Appending keeps meshes, hair curves, armatures and empties; lights, cameras and names in "exclude"
+               stay behind. The liquid hits every mesh except names in "no_collide".
+  "camera"    {"lens": 30, "fstop": 4, "keys": [{"t": 0, "from": [x, y, z], "to": [x, y, z]}, ...]}, positions
+               relative to the character's middle (or the maze's middle with no character); left out = a slow push-in
+  "light"     {"sun": [azimuth, elevation], "strength": 3.5, "sky": 1.0, "exposure": 0}
+  "ground"    {"show": true, "colour": "#6f6a60", "colour2": "#b3a998"} (pebbles around the slab)
+"""
+import argparse
+import json
+import math
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PC = HERE / "pc"
+sys.path.insert(0, str(PC))
+sys.path.insert(0, str(HERE.parent / "imagegen"))
+from fluid_emit import capacity, substeps  # noqa: E402
+
+SETTINGS = json.loads((HERE / "fluid.json").read_text())
+DEFAULT_TIMEOUT = 3 * 3600
+WAIT_LIMIT = 3 * 3600
+SLAB_THICK = 0.05
+PC_FILES = ["fluid_run.py", "fluid_sim.py", "fluid_emit.py", "fluid_blender.py"]
+
+PS1 = r"""$ErrorActionPreference = 'Continue'
+if (-not $env:BLENDER) { 'fluid: Blender is not installed on this PC'; exit 3 }
+if (-not $env:FFMPEG) { 'fluid: ffmpeg is not on this PC'; exit 3 }
+$c = Get-Content fluid.json -Raw | ConvertFrom-Json
+$tools = Join-Path $env:RENDER_ROOT 'tools'; $uv = "$tools\uv\uv.exe"
+$env:UV_PYTHON_INSTALL_DIR = "$tools\python"; $env:UV_CACHE_DIR = "$env:RENDER_ROOT\tmp\uv-cache"
+if (-not (Test-Path $uv)) { 'fluid: uv is not installed on the PC: run imagegen.py setup first'; exit 3 }
+$v = Join-Path $env:RENDER_ROOT $c.venv; $py = "$v\Scripts\python.exe"; $stamp = "$v\fluid-pins.txt"
+$pins = ($c.pip -join ' ') + ' py' + $c.python
+$have = ''; if (Test-Path $stamp) { $have = Get-Content $stamp -Raw }
+if (-not (Test-Path $py) -or $have -ne $pins) {
+  'fluid: installing the solver packages (once)'
+  if (Test-Path $v) { Remove-Item -Recurse -Force $v }
+  & $uv venv --python $c.python $v 2>&1 | Out-Null
+  & $uv pip install --python $py @($c.pip) 2>&1 | Select-Object -Last 4
+  if ($LASTEXITCODE) { 'fluid: install failed'; Remove-Item -Recurse -Force $v; exit 2 }
+  Set-Content -NoNewline -Path $stamp -Value $pins
+}
+__POWER_START__
+& $py -u fluid_run.py 2>&1 | ForEach-Object { "$_" }
+$rc = $LASTEXITCODE
+__POWER_STOP__
+exit $rc
+"""
+
+
+def die(msg):
+    sys.exit(f"fluid: {msg}")
+
+
+def parse_maze(mz):
+    rows = [r.replace(" ", ".") for r in mz["rows"]]
+    if not rows or len({len(r) for r in rows}) != 1:
+        die("maze rows must all be the same length")
+    cell = mz["cell"]
+    nr, nc = len(rows), len(rows[0])
+    x0, y1 = -nc * cell / 2, nr * cell / 2
+    spots, pools, boxes = {}, [], []
+    for r, row in enumerate(rows):
+        for c, ch in enumerate(row):
+            if ch == "#" or ch == ".":
+                continue
+            lo = (x0 + c * cell, y1 - (r + 1) * cell)
+            if ch == "~":
+                pools.append(lo)
+            elif ch.isalpha():
+                spots.setdefault(ch, []).append(lo)
+            else:
+                die(f"maze row {r} has {ch!r}: use #, ., space, ~ or a letter")
+        c = 0
+        while c < nc:   # one box per run of wall blocks in a row
+            if row[c] != "#":
+                c += 1
+                continue
+            s = c
+            while c < nc and row[c] == "#":
+                c += 1
+            boxes.append([x0 + s * cell, y1 - (r + 1) * cell, 0.0, x0 + c * cell, y1 - r * cell, mz["wall_height"]])
+    return rows, spots, pools, boxes, (x0, -y1, -x0, y1)
+
+
+def spot(spots, key, cell, what):
+    if isinstance(key, str):
+        if key not in spots:
+            die(f"{what}: the maze has no spot {key!r} (it has {sorted(spots)})")
+        if len(spots[key]) > 1 and what == "character":
+            die(f"character: spot {key!r} appears {len(spots[key])} times in the maze; use a letter once")
+        return [(x + cell / 2, y + cell / 2) for x, y in spots[key]]
+    return [tuple(key[:2])]
+
+
+def liquid_of(scene):
+    lq = scene.get("liquid", "milk")
+    spec = {"type": lq} if isinstance(lq, str) else dict(lq)
+    kind = spec.get("type", "milk")
+    if kind not in SETTINGS["liquids"]:
+        die(f"liquid {kind!r} is not one of {sorted(k for k in SETTINGS['liquids'] if not k.startswith('_'))}")
+    out = dict(SETTINGS["liquids"][kind])
+    out.update({k: v for k, v in spec.items() if v is not None})
+    out["type"] = kind
+    return out
+
+
+def motion_of(m):
+    if m is None or isinstance(m, dict):
+        return m
+    if m not in SETTINGS["motions"]:
+        die(f"motion {m!r} is not one of {sorted(k for k in SETTINGS['motions'] if not k.startswith('_'))}")
+    return SETTINGS["motions"][m]
+
+
+def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, full=False, engine=None):
+    """The scene file -> options.json for the PC (every position in world metres) and the files to send with it."""
+    q = quality or scene.get("quality", "normal")
+    if q not in SETTINGS["quality"] or q.startswith("_"):
+        die(f"quality must be draft, normal or high, not {q!r}")
+    Q = SETTINGS["quality"][q]
+    fps = int(scene.get("fps", 30))
+    secs = float(seconds or scene.get("seconds", 10))
+    frames = max(2, int(round(secs * fps)))
+    size = list(scene.get("size", [1080, 1920]))
+    mz = dict({"cell": 0.12, "wall_height": 0.09, "bevel": 0.006, "colour": "#46b41e", "gloss": 0.85,
+               "margin": 0.4}, **scene["maze"])
+    rows, spots, pools, boxes, (bx0, by0, bx1, by1) = parse_maze(mz)
+    mz["rows"] = rows
+    cell, wh = mz["cell"], mz["wall_height"]
+    dx = Q["dx"]
+    files = []
+    liq = liquid_of(scene)
+
+    emitters, fastest, top = [], 0.0, wh
+    for i, e in enumerate(scene.get("emitters", [])):
+        kind = e.get("type", "inflow")
+        if kind == "block":
+            if "cells" in e:
+                d = e.get("depth", wh)
+                for x, y in [(sx - cell / 2, sy - cell / 2) for sx, sy in spot(spots, e["cells"], cell, f"emitter {i}")]:
+                    emitters.append({"type": "block", "min": [x, y, 0.0], "max": [x + cell, y + cell, d],
+                                     "start": e.get("start", 0.0), "velocity": e.get("velocity", [0, 0, 0])})
+                top = max(top, d)
+            else:
+                emitters.append({"type": "block", "min": list(e["min"]), "max": list(e["max"]),
+                                 "start": e.get("start", 0.0), "velocity": e.get("velocity", [0, 0, 0])})
+                top = max(top, e["max"][2])
+            fastest = max(fastest, math.sqrt(2 * 9.81 * top))
+            continue
+        if "velocity" not in e:
+            die(f"emitter {i} needs a velocity [vx, vy, vz] (m/s)")
+        off = e.get("offset", [0, 0, 0])
+        if isinstance(e.get("at"), str):
+            pts = [(x, y, e.get("z", wh * 0.5)) for x, y in spot(spots, e["at"], cell, f"emitter {i}")]
+        else:
+            pts = [tuple(e["at"])]
+        for p in pts:
+            em = {"type": "inflow", "at": [p[0] + off[0], p[1] + off[1], p[2] + off[2]], "velocity": list(e["velocity"]),
+                  "shape": e.get("shape", "disk"), "start": e.get("start", 0.0), "end": e.get("end", secs)}
+            if em["shape"] == "rect":
+                em["size"] = list(e["size"])
+            else:
+                em["radius"] = e.get("radius", 0.03)
+            emitters.append(em)
+            top = max(top, em["at"][2] + 0.05)
+            speed = math.sqrt(sum(c * c for c in e["velocity"]))
+            fastest = max(fastest, speed + math.sqrt(2 * 9.81 * max(em["at"][2], 0)))
+    depth = scene.get("pool", wh / 3)
+    for x, y in pools:
+        emitters.append({"type": "block", "min": [x, y, 0.0], "max": [x + cell, y + cell, depth], "start": 0.0,
+                         "velocity": [0, 0, 0]})
+    if not emitters and not layout:
+        die("the scene has no liquid: add an emitter, or ~ cells to the maze")
+
+    ch = None
+    anchor = [(bx0 + bx1) / 2, (by0 + by1) / 2, wh * 0.5]
+    if scene.get("character"):
+        c = dict(scene["character"])
+        ch = {k: c[k] for k in ("height", "facing", "exclude", "no_collide", "action") if k in c}
+        ch.setdefault("height", 0.32)
+        ch["motion"] = motion_of(c.get("motion"))
+        at = spot(spots, c.get("at", "C"), cell, "character")[0]
+        ch["at"] = [at[0], at[1], c.get("z", 0.0)]
+        anchor = [at[0], at[1], ch["at"][2] + ch["height"] * 0.45]
+        top = max(top, ch["at"][2] + ch["height"] * 1.25)
+        if c.get("build"):
+            b = c["build"]
+            script = (base / b["script"]).resolve()
+            extra = [(base / f).resolve() for f in b.get("files", [])]
+            for f in [script, *extra]:
+                if not f.is_file():
+                    die(f"character build file {f} not found")
+                files.append((f, f"character/{f.name}"))
+            ch["build"] = {"script": script.name, "args": [str(a) for a in b.get("args", [])]}
+        elif c.get("file"):
+            f = (base / c["file"]).resolve()
+            if not f.is_file() or f.suffix.lower() not in (".blend", ".glb", ".gltf"):
+                die(f"character file {f} is not a .blend, .glb or .gltf")
+            files.append((f, f"character/{f.name}"))
+            ch["file"] = f.name
+        else:
+            die("character needs a \"file\" or a \"build\"")
+
+    cam = dict(scene.get("camera", {}))
+    S = max(ch["height"] if ch else 0.0, 3 * cell)
+    keys = cam.get("keys") or [{"t": 0.0, "from": [0.08 * S, -1.25 * S, 1.1 * S], "to": [0, 0, -0.2 * S]},
+                               {"t": secs, "from": [0.03 * S, -0.85 * S, 0.75 * S], "to": [0, 0, -0.05 * S]}]
+    cam_out = {"lens": cam.get("lens", 30), "fstop": cam.get("fstop", 4.0),
+               "keys": [dict(k, **{"from": [a + o for a, o in zip(anchor, k["from"])],
+                                   "to": [a + o for a, o in zip(anchor, k["to"])]}) for k in keys]}
+
+    spill = mz.get("spill", 0.5 * cell)
+    dom_lo = [bx0 - spill, by0 - spill, 0.0]
+    top = max(top, 2.5 * wh)   # room for splashes over the walls
+    dom_hi = [bx1 + spill, by1 + spill, top + 0.05]
+    pad = 3
+    origin = [dom_lo[0] - pad * dx, dom_lo[1] - pad * dx, -pad * dx]
+    shape = [int(math.ceil((dom_hi[i] - dom_lo[i]) / dx)) + 2 * pad + 1 for i in range(3)]
+    margin = mz["margin"]
+    opt = {
+        "name": name or scene.get("name", "fluid"), "quality": q, "fps": fps, "frames": frames, "seconds": secs,
+        "size": size, "seed": scene.get("seed", 1), "layout": bool(layout), "fetch_full": bool(full),
+        "dx": dx, "cfl": SETTINGS["solver"]["cfl"],
+        "sound_speed": max(SETTINGS["solver"]["sound_speed_min"], 4 * fastest),
+        "liquid": liq, "emitters": emitters, "boxes": boxes, "maze": mz,
+        "slab": [[bx0 - margin, by0 - margin, -SLAB_THICK], [bx1 + margin, by1 + margin, 0.0]],
+        "grid": {"origin": origin, "shape": shape},
+        "keep": [[dom_lo[0], dom_lo[1], -2 * dx], [dom_hi[0], dom_hi[1], dom_hi[2]]],
+        "character": ch, "camera": cam_out,
+        "light": dict({"sun": [210, 38], "strength": 3.0, "sky": 0.4, "exposure": -0.8}, **scene.get("light", {})),
+        "ground": dict({"show": True}, **scene.get("ground", {})),
+        "render": {"samples": scene.get("samples", Q["samples"]), "percent": Q["percent"],
+                   "engine": engine or scene.get("engine", "cycles"), "eevee_samples": Q.get("eevee_samples", 64)},
+        "mesh": SETTINGS["mesh"], "mesh_workers": 2,
+    }
+    if layout:
+        opt["render"] = dict(opt["render"], samples=16, percent=50)
+    nsub, dt = substeps(opt)
+    cap = capacity(opt) if emitters else 0
+    cells = shape[0] * shape[1] * shape[2]
+    opt["estimate"] = {"particles_max": cap, "grid_cells": cells, "substeps_per_frame": nsub,
+                       "substeps": nsub * frames, "dt_ms": round(dt * 1000, 4),
+                       "disk_gb": round(frames * (cap * 6 / 1e9 + 0.03), 1)}
+    return opt, files
+
+
+def summary(opt):
+    e = opt["estimate"]
+    g = opt["grid"]["shape"]
+    return (f"{opt['name']}: {opt['frames']} frames ({opt['seconds']} s at {opt['fps']} fps), {opt['quality']} "
+            f"(grid {opt['dx'] * 1000:.1f} mm, {g[0]}x{g[1]}x{g[2]} = {e['grid_cells'] / 1e6:.1f}M cells), "
+            f"{opt['liquid']['type']}, up to {e['particles_max']:,} particles, {e['substeps_per_frame']} substeps per "
+            f"frame ({e['substeps']:,} in all), {opt['render']['engine']}, "
+            f"{opt['render']['samples'] if opt['render']['engine'] == 'cycles' else opt['render']['eevee_samples']} samples at {opt['render']['percent']}% of "
+            f"{opt['size'][0]}x{opt['size'][1]}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Liquid-floods-a-maze video, simulated and rendered on the PC.")
+    ap.add_argument("scene")
+    ap.add_argument("--out")
+    ap.add_argument("--quality", choices=["draft", "normal", "high"])
+    ap.add_argument("--engine", choices=["cycles", "eevee"], help="Cycles (path traced, the default) or EEVEE (fast)")
+    ap.add_argument("--seconds", type=float)
+    ap.add_argument("--name")
+    ap.add_argument("--layout", action="store_true", help="three stills without liquid, to check the camera")
+    ap.add_argument("--full", action="store_true", help="also fetch the full-size MP4")
+    ap.add_argument("--check", action="store_true", help="plan only; nothing is sent")
+    ap.add_argument("--plan", help="write the planned scene as JSON to this file and stop")
+    ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    ap.add_argument("--wait", type=int, default=WAIT_LIMIT)
+    a = ap.parse_args()
+    sp = Path(a.scene).expanduser().resolve()
+    scene = json.loads(sp.read_text())
+    opt, files = resolve(scene, sp.parent, a.quality, a.seconds, a.layout, a.name, a.full, a.engine)
+    print(summary(opt))
+    if a.plan:
+        Path(a.plan).expanduser().write_text(json.dumps(opt, indent=1))
+        print(f"plan written to {a.plan}")
+        return
+    if a.check:
+        print(json.dumps(opt["estimate"], indent=1))
+        return
+    if not a.out:
+        ap.error("--out DIR is needed (or --check)")
+    from pcsubmit import load_imagegen, submit
+    import power
+    ig = load_imagegen()
+    if ig.load_pcjob().POSIX:
+        die("Windows PC only for now")
+    out = Path(a.out).expanduser().resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "result.json").unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory() as td:
+        of = Path(td) / "options.json"
+        of.write_text(json.dumps(opt, indent=1))
+        send = [(PC / f, f) for f in PC_FILES] + [(HERE / "fluid.json", "fluid.json"), (of, "options.json")] + files
+        ps1 = PS1.replace("__POWER_START__", power.PS_START.strip()).replace("__POWER_STOP__", power.PS_STOP.strip())
+        submit(ig, send, ps1, out, a.timeout, a.wait, name="fluid", label="fluid",
+               on_fail=lambda o: f"fluid: the PC job failed; see {o / 'log.txt'} and the blender_*.log files in {o}")
+    rf = out / "result.json"
+    if not rf.exists():
+        die(f"no result.json in {out}; see the logs there")
+    r = json.loads(rf.read_text())
+    t = r["timings"]
+    print("fluid: " + ", ".join(f"{k[:-2]} {v} s" for k, v in t.items()))
+    pw = power.summarize(out, r.get("clock"))
+    (out / "power.json").write_text(json.dumps(pw, indent=1))
+    if "gpu" in pw:
+        print(f"fluid: graphics card {pw['gpu']['wh']} Wh (average {pw['gpu']['avg_w']} W, peak {pw['gpu']['peak_w']} W)"
+              + (f", processor about {pw['cpu_estimate']['wh']} Wh (estimated from its load)" if "cpu_estimate" in pw else "")
+              + f"; by step in {out / 'power.json'}")
+    if "video" in r:
+        print(f"fluid: {r['video']['media']} on the PC ({r['video']['bytes'] / 1e6:.0f} MB); "
+              f"preview {out / 'preview.mp4'}, sheet {out / 'sheet.jpg'}")
+    else:
+        print(f"fluid: layout stills in {out}: {', '.join(r.get('layout', []))}")
+
+
+if __name__ == "__main__":
+    main()
