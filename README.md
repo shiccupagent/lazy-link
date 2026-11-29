@@ -258,6 +258,9 @@ script that builds one) and its motion, the camera and the light. The PC simulat
 (NVIDIA Warp), turns it into a surface each frame (splashsurf) and renders 1080x1920 frames in Blender Cycles. You get a
 half-size preview, a frame sheet and a poster; the full-size MP4 stays in the PC's media store (`--full` brings it
 back too). Details, the scene format and timings: [docs/FLUID-VIDEOS.md](docs/FLUID-VIDEOS.md).
+Only the PC does heavy work: on this computer `--check` and `--plan` are arithmetic (tens of MB at any size), a
+fluid.py run that passes 1.5 GB here stops itself, and a scene too big for a 24 GB card, or slower than its timeout,
+is refused before anything is sent (`--check` shows `gpu_gb` and `minutes_rough`).
 
 ## Run big jobs when electricity is cheap (optional)
 If your power company charges less at night, put the cheap hours in `config.json`:

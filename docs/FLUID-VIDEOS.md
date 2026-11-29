@@ -52,6 +52,15 @@ pulls back, friction on walls) and the look (colour, roughness, coat, subsurface
 Motions (`fluid.json` → `motions`) are key lists for the character's root and for Rigify-style bone names (`spine`,
 `chest`, `neck`, `head`, ...), looped; a file's own action plays with `"action": "<name>"`.
 
+## On this computer
+
+Nothing heavy runs here. `--check` and `--plan` only do arithmetic: particles are counted, never built, so even a
+pool of hundreds of millions plans in about 30 MB and a fraction of a second. As a backstop, a fluid.py run that
+holds more than 1.5 GB on this computer stops itself (exit 4; `FLUID_LOCAL_GB` moves the line). Before sending,
+fluid.py refuses a scene that needs more graphics memory than `gpu_gb_max` in fluid.json (21 GB, for a 24 GB card)
+or whose `minutes_rough` (simulation and surfaces on an RTX 3090, scaled from a measured run) is longer than
+`--timeout`. `--check` prints both numbers and says why a scene would not be sent.
+
 ## Tips
 
 - Check the camera with `--layout` before a full run; it costs about a minute.

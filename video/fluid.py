@@ -55,6 +55,7 @@ The scene file (JSON; numbers in metres, seconds and degrees; video/examples/flu
 import argparse
 import json
 import math
+import os
 import shutil
 import sys
 import tempfile
@@ -68,6 +69,9 @@ from fluid_emit import capacity, substeps  # noqa: E402
 
 SETTINGS = json.loads((HERE / "fluid.json").read_text())
 DEFAULT_TIMEOUT = 3 * 3600
+# Everything heavy (particles, surfaces, frames) happens on the PC. On this computer fluid.py only does arithmetic and
+# sends files, in well under 100 MB; past this much memory something is building particles here, and it stops.
+LOCAL_MEMORY_GB = float(os.environ.get("FLUID_LOCAL_GB", "1.5"))
 WAIT_LIMIT = 3 * 3600
 SLAB_THICK = 0.05
 PC_FILES = ["fluid_run.py", "fluid_sim.py", "fluid_emit.py", "fluid_blender.py"]
@@ -100,6 +104,33 @@ exit $rc
 
 def die(msg):
     sys.exit(f"fluid: {msg}")
+
+
+def guard_memory(limit_gb=LOCAL_MEMORY_GB):
+    """Stop this process if it ever holds more than limit_gb of memory. Planning a scene is arithmetic (fluid_emit
+    counts particles without making them); a run that grows past the limit is doing the PC's work on this computer,
+    which once took 8.5 GB of a 16 GB Mac and pushed it into swap. A watchdog thread, so it also catches what nobody
+    foresaw. No `resource` module (Windows): no guard."""
+    try:
+        import resource
+    except ImportError:
+        return
+    import threading
+    import time
+    unit = 1 if sys.platform == "darwin" else 1024   # ru_maxrss: bytes on macOS, KiB on Linux
+
+    def watch():
+        while True:
+            used = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit / 2 ** 30
+            if used > limit_gb:
+                sys.stderr.write(f"fluid: stopped at {used:.1f} GB of memory on this computer (the limit is {limit_gb:g} GB). "
+                                 "The simulation, surfaces and frames belong on the PC: run fluid.py SCENE --out DIR, "
+                                 "which sends the job there.\n")
+                sys.stderr.flush()
+                os._exit(4)
+            time.sleep(0.05)
+
+    threading.Thread(target=watch, daemon=True, name="fluid-memory-guard").start()
 
 
 def parse_maze(mz):
@@ -291,8 +322,37 @@ def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, fu
     cells = shape[0] * shape[1] * shape[2]
     opt["estimate"] = {"particles_max": cap, "grid_cells": cells, "substeps_per_frame": nsub,
                        "substeps": nsub * frames, "dt_ms": round(dt * 1000, 4),
-                       "disk_gb": round(frames * (cap * 6 / 1e9 + 0.03), 1)}
+                       "disk_gb": round(frames * (cap * 6 / 1e9 + 0.03), 1),
+                       "gpu_gb": gpu_gb(cap, cells), "minutes_rough": minutes_rough(cap, nsub * frames, frames)}
     return opt, files
+
+
+def gpu_gb(particles, cells):
+    """Graphics memory the simulation needs: per particle position, velocity, affine matrix, volume and a live flag
+    (68 bytes), per grid cell momentum, mass and velocity (28 bytes), plus 15% for Warp and the character mesh."""
+    return round((particles * 68 + cells * 28) * 1.15 / 1e9, 1)
+
+
+def minutes_rough(particles, substeps_total, frames):
+    """Simulation plus surfaces on an RTX 3090 with a 13th-gen Core i5, scaled from a measured run (2026-11-29: 831,168
+    particles at most, 21,000 substeps and 300 frames took 182 s and 1,027 s). Frames come on top. A guide, not a promise."""
+    sim = particles * substeps_total * 182.4 / (831168 * 21000)
+    mesh = particles * frames * 1026.7 / (831168 * 300)
+    return round((sim + mesh) / 60)
+
+
+def refusal(opt, timeout):
+    """Why this scene should not be sent (the PC's graphics card cannot hold it, or it would outrun the job's
+    timeout), or None. --check prints it; a real run stops on it before anything is sent."""
+    e, most = opt["estimate"], SETTINGS["solver"].get("gpu_gb_max", 21)
+    if e["gpu_gb"] > most:
+        return (f"this scene needs about {e['gpu_gb']:g} GB of graphics memory ({e['particles_max']:,} particles, "
+                f"{e['grid_cells'] / 1e6:.0f}M grid cells); the limit is {most:g} GB (fluid.json solver gpu_gb_max). "
+                "Use --quality draft, a smaller pool or a lower maze, and check with --check first.")
+    if not opt["layout"] and e["minutes_rough"] * 60 > timeout:
+        return (f"this scene would take about {e['minutes_rough']} minutes of simulation and surfaces alone, more than "
+                f"the {timeout} s timeout; use --quality draft or a smaller pool (or a longer --timeout if you mean it)")
+    return None
 
 
 def summary(opt):
@@ -303,7 +363,7 @@ def summary(opt):
             f"{opt['liquid']['type']}, up to {e['particles_max']:,} particles, {e['substeps_per_frame']} substeps per "
             f"frame ({e['substeps']:,} in all), {opt['render']['engine']}, "
             f"{opt['render']['samples'] if opt['render']['engine'] == 'cycles' else opt['render']['eevee_samples']} samples at {opt['render']['percent']}% of "
-            f"{opt['size'][0]}x{opt['size'][1]}")
+            f"{opt['size'][0]}x{opt['size'][1]}, about {e['gpu_gb']:g} GB on the graphics card")
 
 
 def main():
@@ -321,6 +381,7 @@ def main():
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     ap.add_argument("--wait", type=int, default=WAIT_LIMIT)
     a = ap.parse_args()
+    guard_memory()
     sp = Path(a.scene).expanduser().resolve()
     scene = json.loads(sp.read_text())
     opt, files = resolve(scene, sp.parent, a.quality, a.seconds, a.layout, a.name, a.full, a.engine)
@@ -329,9 +390,14 @@ def main():
         Path(a.plan).expanduser().write_text(json.dumps(opt, indent=1))
         print(f"plan written to {a.plan}")
         return
+    why = refusal(opt, a.timeout)
     if a.check:
         print(json.dumps(opt["estimate"], indent=1))
+        if why:
+            print(f"fluid: would not be sent: {why}")
         return
+    if why:
+        die(why)
     if not a.out:
         ap.error("--out DIR is needed (or --check)")
     from pcsubmit import load_imagegen, submit

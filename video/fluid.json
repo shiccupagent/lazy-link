@@ -31,7 +31,9 @@
   "solver": {
     "_doc": "cfl: fraction of a grid cell a pressure wave crosses per substep. sound_speed (m/s) is at least this, and 4x the fastest inflow or fall; higher = less squashy liquid, more substeps.",
     "cfl": 0.4,
-    "sound_speed_min": 5.0
+    "sound_speed_min": 5.0,
+    "_gpu_doc": "gpu_gb_max: the most graphics memory a scene may plan for (particles 68 bytes each, grid cells 28, plus 15%); 21 suits a 24 GB card. Bigger scenes are refused before anything is sent.",
+    "gpu_gb_max": 21
   },
   "mesh": {
     "_doc": "splashsurf settings, in multiples of the particle radius (radius_of_spacing x the particle spacing).",

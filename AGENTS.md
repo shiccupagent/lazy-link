@@ -51,7 +51,8 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   (half size), sheet.jpg, poster.jpg, power.json (watt-hours) and result.json, whose
   `"video": "media:<name>"` is the full MP4 in the PC's media store (`--full` also fetches it). `--layout` = three stills
   without liquid to check the camera first. Scene format: the script's docstring; example video/examples/fluid-milk-maze.json;
-  notes and timings docs/FLUID-VIDEOS.md. Look at the sheet before using a clip.
+  notes and timings docs/FLUID-VIDEOS.md. Look at the sheet before using a clip. `--check`/`--plan` only count (cheap
+  here at any size); scenes too big for the card or slower than `--timeout` are refused before sending.
 - `./voice/install.py [--script FILE]`: the walk-up voice recorder on a Windows PC ("Record voices" desktop icon).
   `./voice/clone.py --setup` once, then `./voice/clone.py [--only ID,...]`: AI copies of the recorded voices (Chatterbox, offline
   on the PC; Whisper checks every take, misread ones never become the reference, and the lines with the least vocal fry go first).

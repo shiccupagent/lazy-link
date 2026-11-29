@@ -153,6 +153,67 @@ class Solver(unittest.TestCase):
         self.assertGreater(p[:, 0].mean(), opt["emitters"][0]["at"][0])                                # it flows +x
 
 
+def huge_pool():
+    """A 3 m square pool 2 m deep, 0.2 s long: about 250 million particles at normal quality, too big for a 24 GB
+    card but short enough not to outrun the timeout."""
+    rows = ["#" * 32] + ["#" + "~" * 30 + "#"] * 29 + ["#" + "." * 14 + "C" + "." * 15 + "#", "#" * 32]
+    return {"name": "huge", "seconds": 0.2, "maze": {"rows": rows, "cell": 0.1, "wall_height": 2.1, "pool": 2.0}}
+
+
+class Guard(unittest.TestCase):
+    """The small computer only plans (2026-11-29: counting a big pool by building it took 8.5 GB on a 16 GB Mac)."""
+
+    def test_capacity_counts_without_building(self):
+        rng = __import__("numpy").random.default_rng(0)
+        for e in ({"type": "block", "min": [0.013, -0.2, 0.001], "max": [0.31, 0.07, 0.29]},
+                  {"type": "inflow", "velocity": [0.3, 0.1, -1], "at": [0, 0, 0.3], "radius": 0.031},
+                  {"type": "inflow", "velocity": [1, 0, 0], "at": [0, 0, 0], "shape": "rect", "size": [0.07, 0.023]}):
+            for h in (0.0015, 0.0021, 0.004):
+                built = fluid_emit.block_points(e, h, rng) if e["type"] == "block" else fluid_emit.layer_points(e, h, rng)
+                counted = (math.prod(fluid_emit._count(e["min"][i], e["max"][i], h) for i in range(3))
+                           if e["type"] == "block" else fluid_emit.layer_count(e, h))
+                self.assertEqual(counted, len(built))
+
+    def test_a_huge_scene_plans_in_little_memory(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as td:
+            sp = Path(td) / "huge.json"
+            sp.write_text(json.dumps(huge_pool()))
+            code = ("import resource, runpy, sys; sys.argv = ['fluid.py', sys.argv[1], '--quality', 'normal', '--check']\n"
+                    "try: runpy.run_path(sys.argv[0] if False else %r, run_name='__main__')\n"
+                    "except SystemExit: pass\n"
+                    "print('PEAK', resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)") % str(HERE / "fluid.py")
+            r = subprocess.run([sys.executable, "-c", code, str(sp)], capture_output=True, text=True, timeout=60,
+                               env={**__import__("os").environ, "FLUID_LOCAL_GB": "0.5"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("would not be sent", r.stdout)                 # far too big for the card: refused before sending
+        planned = json.loads(r.stdout[r.stdout.index("{"):r.stdout.index("}") + 1])
+        self.assertGreater(planned["particles_max"], 100_000_000)
+        peak = int(r.stdout.split("PEAK")[1]) * (1 if sys.platform == "darwin" else 1024)
+        self.assertLess(peak, 300 * 2 ** 20)                          # a few tens of MB, whatever the size
+
+    def test_the_watchdog_stops_a_run_that_grows(self):
+        import subprocess
+        code = ("import sys, time; sys.path.insert(0, %r); import fluid\n"
+                "fluid.guard_memory(0.15)\n"
+                "keep = []\n"
+                "for i in range(40): keep.append(bytearray(50 * 2 ** 20)); time.sleep(0.02)\n"
+                "print('never stopped')") % str(HERE)
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        if sys.platform.startswith("win"):
+            self.skipTest("no resource module on Windows")
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertIn("belong on the PC", r.stderr)
+        self.assertNotIn("never stopped", r.stdout)
+
+    def test_refusals_before_sending(self):
+        opt, _ = fluid.resolve(huge_pool(), HERE, "normal")
+        self.assertIn("graphics memory", fluid.refusal(opt, 3 * 3600))
+        opt, _ = fluid.resolve(EXAMPLE, HERE / "examples", "draft")
+        self.assertIsNone(fluid.refusal(opt, 3 * 3600))
+        self.assertIn("timeout", fluid.refusal(opt, 1))
+
+
 class Power(unittest.TestCase):
     def test_energy_from_the_pc_logs(self):
         import power

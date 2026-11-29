@@ -66,18 +66,35 @@ def place(pts, boxes, h):
     return pts[boxes_sdf_np(pts, boxes) > 0.5 * h]
 
 
+def _count(lo, hi, h):
+    """How many points np.arange(lo + h/2, hi, h) holds, without making them (numpy's own length rule)."""
+    return max(0, math.ceil((hi - (lo + h / 2)) / h))
+
+
+def layer_count(e, h):
+    """len(layer_points(e, h, rng)) without making the layer: a rect is a product; a disk is counted row by row, so the
+    memory is one row however big the disk is."""
+    if e.get("shape", "disk") == "rect":
+        wd, ht = e["size"]
+        return _count(-wd / 2, wd / 2, h) * _count(-ht / 2, ht / 2, h)
+    r = e["radius"]
+    a = np.arange(-r + h / 2, r, h)
+    return int(sum(int((ai ** 2 + a ** 2 <= r * r).sum()) for ai in a))
+
+
 def capacity(opt):
-    """Most particles this scene can ever hold (every inflow at full flow, every block), with 10% spare."""
+    """Most particles this scene can ever hold (every inflow at full flow, every block), with 10% spare. Counted, never
+    built: the small computer plans with this, and a big pool is tens of millions of particles (building them to count
+    them took 8.5 GB on a Mac, 2026-11-29)."""
     h = opt["dx"] / 2
     n = 0
-    rng = np.random.default_rng(0)
     for e in opt["emitters"]:
         if e["type"] == "block":
-            n += len(block_points(e, h, rng))
+            n += math.prod(_count(e["min"][i], e["max"][i], h) for i in range(3))
         else:
             speed = float(np.linalg.norm(e["velocity"]))
             layers = math.ceil(speed * (e["end"] - e["start"]) / h) + 1
-            n += layers * len(layer_points(e, h, rng))
+            n += layers * layer_count(e, h)
     return int(n * 1.1) + 1024
 
 
