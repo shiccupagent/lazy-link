@@ -108,6 +108,9 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
 - Anything that needs admin on the PC is one line for the user to paste into an admin PowerShell.
   Never widen the firewall rule or make `lazylink` an administrator.
 - config.json is personal (PC address, network card). Never commit it or paste it anywhere.
+- Moving PC folders to another drive: leave no junction or link behind for a tool to read. Windows refuses links
+  made by the `lazylink` account ("untrusted mount point", WinError 448, 2026-11-29), so a tool reading through one
+  fails. Move only what nothing reads, copy and check before deleting, and note where it went.
 - New model: add it to imagegen/models.json (official URL, size and sha256 from the Hugging Face API,
   licence), then `imagegen.py fetch`. ComfyUI templates become recipes with `imagegen.py convert`
   (generated files: rerun it, never hand-edit recipes/, except moge_maps.api.json: hand-written, ComfyUI has no
