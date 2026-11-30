@@ -97,6 +97,30 @@ class Planner(unittest.TestCase):
         self.assertEqual(opt["character"]["build"], {"script": "make.py", "args": ["--fur", "0.5"]})
 
 
+class Solids(unittest.TestCase):
+    def test_solids_and_a_look_character_plan(self):
+        sc = tiny(rows=("#####", "#S.C#", "#####"),
+                  solids=[{"min": [-0.1, -0.05, 0.3], "max": [0.1, 0.05, 0.32]},
+                          {"at": "C", "size": [0.1, 0.08, 0.02], "z": 0.4, "colour": "#ffcc00", "gloss": 0.2}],
+                  character={"look": {"outfit": "farmer"}, "at": "C", "height": 0.3})
+        opt, files = fluid.resolve(sc, HERE, "draft")
+        self.assertEqual(files, [])
+        s0, s1 = opt["solids"]
+        self.assertEqual((s0["min"], s0["max"], s0["colour"]), ([-0.1, -0.05, 0.3], [0.1, 0.05, 0.32], "#c8902a"))
+        cx, cy = opt["character"]["at"][:2]
+        self.assertAlmostEqual(s1["min"][0], cx - 0.05)
+        self.assertAlmostEqual(s1["max"][1], cy + 0.04)
+        self.assertEqual((s1["min"][2], s1["max"][2], s1["gloss"]), (0.4, 0.42, 0.2))
+        self.assertGreaterEqual(opt["keep"][1][2], 0.42)                 # the domain reaches over the top solid
+        self.assertEqual(opt["character"]["look"], {"outfit": "farmer"})
+        self.assertIn("look", fluid.refusal(opt, 3 * 3600))             # the PC cannot build a look: never sent
+
+    def test_bad_solids_are_refused(self):
+        for s in ({"min": [0, 0, 0.3], "max": [0.1, 0.1, 0.3]}, {"size": [0.1, 0.1]}, {"at": "Q", "size": [1, 1, 1]}, {}):
+            with self.assertRaises(SystemExit):
+                fluid.resolve(tiny(solids=[s]), HERE, "draft")
+
+
 class Inflows(unittest.TestCase):
     def test_layers_fill_the_mouth_and_capacity_covers_the_run(self):
         opt, _ = fluid.resolve(tiny(), HERE, "draft")

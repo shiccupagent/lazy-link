@@ -40,8 +40,14 @@ The scene file (JSON; numbers in metres, seconds and degrees; video/examples/flu
                {"type": "block", "cells": "R", "depth": 0.1, "start": 0} or {"type": "block", "min": [...], "max": [...]}
                  a box of liquid dropped in at "start" (a dam to break)
   "pool"      depth of the ~ cells at the start (default a third of the wall height)
+  "solids"    extra boxes anywhere in the set, solid to the liquid and drawn in their own colour (a shelf over the
+               character, a honeycomb): {"min": [x, y, z], "max": [x, y, z]} or {"at": "C" | [x, y], "size": [w, d, h],
+               "z": bottom}, with "colour" ("#c8902a"), "gloss" (0.4) and "bevel" (0.004)
   "character" {"file": "bear.blend" | "bear.glb", "at": "C", "height": 0.32, "facing": 0, "motion": "sip",
                "action": null, "exclude": ["Backdrop"], "no_collide": []}
+               or "look": a Swishi look for a browser renderer that reads --plan: a partial look, {"outfit": "farmer"}
+               or {"seed": 7}; a look-only character plans and checks but cannot be sent (export a .glb from the
+               page and give "file")
                or "build": {"script": "make_bear.py", "files": ["rig.py"], "args": ["--shots", "none"]} in place of
                "file": a Blender script that makes the character on the PC (run with -P, then saved). Paths are
                relative to the scene file. "motion" is a name from fluid.json "motions" or {"loop": s, "keys": [...]}.
@@ -254,6 +260,24 @@ def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, fu
     if not emitters and not layout:
         die("the scene has no liquid: add an emitter, or ~ cells to the maze")
 
+    solids = []
+    for i, s in enumerate(scene.get("solids", [])):
+        if "min" in s and "max" in s:
+            lo, hi = [float(v) for v in s["min"]], [float(v) for v in s["max"]]
+        elif len(s.get("size", [])) == 3:
+            at = spot(spots, s["at"], cell, f"solid {i}")[0] if isinstance(s.get("at"), str) else tuple(s.get("at", (0, 0)))[:2]
+            w, d, hgt = (float(v) for v in s["size"])
+            z0 = float(s.get("z", 0.0))
+            lo, hi = [at[0] - w / 2, at[1] - d / 2, z0], [at[0] + w / 2, at[1] + d / 2, z0 + hgt]
+        else:
+            die(f"solid {i} needs \"min\" and \"max\", or \"size\" [w, d, h] (with \"at\" and \"z\")")
+        if any(hi[k] <= lo[k] for k in range(3)):
+            die(f"solid {i} has no volume: min {lo} max {hi}")
+        lo, hi = [round(v, 6) for v in lo], [round(v, 6) for v in hi]
+        solids.append({"min": lo, "max": hi, "colour": s.get("colour", "#c8902a"), "gloss": s.get("gloss", 0.4),
+                       "bevel": s.get("bevel", 0.004)})
+        top = max(top, hi[2])
+
     ch = None
     anchor = [(bx0 + bx1) / 2, (by0 + by1) / 2, wh * 0.5]
     if scene.get("character"):
@@ -280,8 +304,12 @@ def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, fu
                 die(f"character file {f} is not a .blend, .glb or .gltf")
             files.append((f, f"character/{f.name}"))
             ch["file"] = f.name
+        elif c.get("look") is not None:
+            if not isinstance(c["look"], dict):
+                die("character \"look\" is an object: look fields, {\"outfit\": \"farmer\"} or {\"seed\": 7}")
+            ch["look"] = c["look"]
         else:
-            die("character needs a \"file\" or a \"build\"")
+            die("character needs a \"file\", a \"build\" or a \"look\"")
 
     cam = dict(scene.get("camera", {}))
     S = max(ch["height"] if ch else 0.0, 3 * cell)
@@ -308,7 +336,7 @@ def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, fu
         "slab": [[bx0 - margin, by0 - margin, -SLAB_THICK], [bx1 + margin, by1 + margin, 0.0]],
         "grid": {"origin": origin, "shape": shape},
         "keep": [[dom_lo[0], dom_lo[1], -2 * dx], [dom_hi[0], dom_hi[1], dom_hi[2]]],
-        "character": ch, "camera": cam_out,
+        "character": ch, "camera": cam_out, "solids": solids,
         "light": dict({"sun": [210, 38], "strength": 3.0, "sky": 0.4, "exposure": -0.8}, **scene.get("light", {})),
         "ground": dict({"show": True}, **scene.get("ground", {})),
         "render": {"samples": scene.get("samples", Q["samples"]), "percent": Q["percent"],
@@ -345,6 +373,10 @@ def refusal(opt, timeout):
     """Why this scene should not be sent (the PC's graphics card cannot hold it, or it would outrun the job's
     timeout), or None. --check prints it; a real run stops on it before anything is sent."""
     e, most = opt["estimate"], SETTINGS["solver"].get("gpu_gb_max", 21)
+    c = opt.get("character")
+    if c and "look" in c and not (c.get("file") or c.get("build")):
+        return ("the character is a Swishi \"look\", which only a browser renderer builds; for the PC export it as a "
+                ".glb from that renderer and give the character a \"file\"")
     if e["gpu_gb"] > most:
         return (f"this scene needs about {e['gpu_gb']:g} GB of graphics memory ({e['particles_max']:,} particles, "
                 f"{e['grid_cells'] / 1e6:.0f}M grid cells); the limit is {most:g} GB (fluid.json solver gpu_gb_max). "

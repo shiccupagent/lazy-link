@@ -204,6 +204,10 @@ def build_set(opt):
     sv, sf = box_mesh(lo, hi)
     slab = mesh_object("Slab", sv, sf, mat_plastic("Slab", mz.get("slab_colour", mz["colour"]), mz["gloss"]), set_coll)
     bevel(slab, mz["bevel"] * 2)
+    for i, s in enumerate(opt.get("solids", [])):   # floating boxes (a shelf, a honeycomb), each in its own colour
+        v, f = box_mesh(s["min"], s["max"])
+        o = mesh_object(f"Solid{i}", v, f, mat_plastic(f"Solid{i}", s["colour"], s["gloss"]), set_coll)
+        bevel(o, s["bevel"])
     g = opt["ground"]
     if g.get("show", True):
         s = 30.0

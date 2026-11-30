@@ -290,7 +290,7 @@ def simulate(opt, colliders, frames_dir, log=print, device=None, on_frame=None):
     nsub, dt = substeps(opt)
     origin = np.asarray(opt["grid"]["origin"], np.float32)
     shape = tuple(opt["grid"]["shape"])
-    boxes = opt["boxes"]
+    boxes = opt["boxes"] + [s["min"] + s["max"] for s in opt.get("solids", [])]   # maze walls and floating solids
     keep_lo, keep_hi = np.asarray(opt["keep"][0], np.float32), np.asarray(opt["keep"][1], np.float32)
     cap = capacity(opt)
     log(f"sim: {device}, grid {shape[0]}x{shape[1]}x{shape[2]} at {dx * 1000:.1f} mm, up to {cap:,} particles, "

@@ -128,7 +128,7 @@ def layout(opt):
 
 def disk_check(opt):
     free = shutil.disk_usage(JOB).free / 1e9
-    need = opt["estimate"]["disk_gb"] + 5
+    need = 2 if opt.get("layout") else opt["estimate"]["disk_gb"] + 5   # a layout is three stills: no particles
     if free < need:
         sys.exit(f"fluid: only {free:.0f} GB free on the PC's work drive; this clip needs about {need:.0f} GB "
                  "while it runs (it is all freed when the job is removed)")

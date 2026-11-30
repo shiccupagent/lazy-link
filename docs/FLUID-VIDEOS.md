@@ -52,6 +52,24 @@ pulls back, friction on walls) and the look (colour, roughness, coat, subsurface
 Motions (`fluid.json` → `motions`) are key lists for the character's root and for Rigify-style bone names (`spine`,
 `chest`, `neck`, `head`, ...), looped; a file's own action plays with `"action": "<name>"`.
 
+`"solids"` adds boxes anywhere in the set: a shelf over the character's head, a honeycomb, a lid. They are solid to the
+liquid and drawn in their own colour. Give each one `"min"` and `"max"` corners, or `"at"` (a spot letter or `[x, y]`),
+`"size": [w, d, h]` and `"z"` (its bottom). `"colour"` (`#c8902a`), `"gloss"` (0.4, 0 matte to 1 shiny) and `"bevel"`
+(0.004 m) are optional. A row of boxes with gaps between them makes a shelf with holes for liquid to drip through:
+
+```json
+"solids": [{"min": [-0.15, -0.15, 0.40], "max": [-0.03, 0.08, 0.42], "colour": "#c8902a", "gloss": 0.6},
+           {"at": "C", "size": [0.05, 0.05, 0.02], "z": 0.40}]
+```
+
+A pipe above the solids (an emitter with a high `"z"`) or a block of liquid on the shelf (`"type": "block"` with
+`"min"` and `"max"` just above it) drips down onto whatever is below.
+
+The character can also be a Swishi described by its look, for a browser renderer that reads `--plan` and builds the
+character the way the games do: `"character": {"look": {"outfit": "farmer"}, "at": "C", "height": 0.32}`. The look is any partial
+look object, `{"outfit": "<outfit id>"}` or `{"seed": 7}` for a random one. Such a scene plans and checks, but
+fluid.py will not send it to the PC, which has no way to build it; export it as a `.glb` from that renderer and give `"file"`.
+
 ## On this computer
 
 Nothing heavy runs here. `--check` and `--plan` only do arithmetic: particles are counted, never built, so even a
