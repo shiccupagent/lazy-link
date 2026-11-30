@@ -124,9 +124,10 @@
       "transmission": 1.0,
       "absorption": 40.0,
       "browser": {
+        "colour": "#f5c758",
         "milky": 0,
         "scattering": 0.3,
-        "attenuation": 0.05,
+        "attenuation": 0.03,
         "thickness": 20
       }
     },

@@ -87,7 +87,7 @@ scene that uses them to the PC, and `--check` says why.
 | camera `"focus": {"cat": i}` | sharp on that cat's eyes |
 | camera `"focus"` | metres, `"target"` (the point the camera looks at) or `{"character": i}`. A browser renderer blurs by `"fstop"` only when `"focus"` is given; the PC job focuses on the target, or at those metres |
 | light `"colour"` | the sun's colour (default `#fff4e6`; both renderers). A low sun such as `"sun": [250, 12]` with `"colour": "#ffb469"` is golden hour |
-| liquid `"browser"` | the browser look: `milky` (0 clear, 1 an opaque milk-like body), `scattering`, `attenuation` (metres), `env`, `thickness` (about 20 for honey). Milk, honey and water have them in fluid.json; a scene changes one key and keeps the rest |
+| liquid `"browser"` | the browser look: `colour` (its own colour over the liquid's), `milky` (0 clear, 1 an opaque milk-like body), `scattering`, `attenuation` (metres), `env`, `thickness` (about 20 for honey). Milk, honey and water have them in fluid.json; a scene changes one key and keeps the rest. A browser renderer tints by depth (colour to the power path / attenuation), so a short attenuation or an orange colour turns thick liquid red: honey's browser colour is #f5c758 at 0.03 m |
 
 Times in a plan (motions, `"open"`) are simulation seconds.
 

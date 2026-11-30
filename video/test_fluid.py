@@ -167,6 +167,15 @@ class BrowserScenes(unittest.TestCase):
         self.assertEqual(opt["liquid"]["browser"], {"milky": 0, "scattering": 0.0, "attenuation": 1.5, "env": 0.4})
         self.assertEqual(fluid.resolve(tiny(liquid="milk"), HERE, "draft")[0]["liquid"]["browser"]["milky"], 1)
 
+    def test_honey_has_its_own_browser_colour(self):
+        # A browser renderer tints by depth, so honey's Cycles orange read red there (2026-11-29): its browser look
+        # carries a yellower colour, and a scene can still change it.
+        honey = fluid.resolve(tiny(liquid="honey"), HERE, "draft")[0]["liquid"]
+        self.assertEqual(honey["browser"]["colour"], "#f5c758")
+        self.assertNotEqual(honey["colour"], honey["browser"]["colour"])
+        mine = fluid.resolve(tiny(liquid={"type": "honey", "browser": {"colour": "#ffd070"}}), HERE, "draft")[0]["liquid"]
+        self.assertEqual((mine["browser"]["colour"], mine["browser"]["thickness"]), ("#ffd070", 20))
+
     def test_bad_village_keys_are_refused(self):
         bad = ({"characters": {"seed": 1}}, {"characters": [{"seed": 1}], "character": {"seed": 2}},
                {"characters": [{"at": "C"}]}, {"characters": [{"seed": 1, "at": [1]}]},
