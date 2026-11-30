@@ -94,7 +94,8 @@
       "roughness": 0.03,
       "ior": 1.35,
       "transmission": 0.7,
-      "absorption": 25.0
+      "absorption": 25.0,
+      "browser": {"milky": 0.8, "scattering": 0.75, "attenuation": 0.004, "thickness": 2}
     },
     "chocolate": {
       "colour": "#3d1f0e",

@@ -190,6 +190,58 @@ class BrowserScenes(unittest.TestCase):
         one, _ = fluid.resolve(tiny(character={"seed": 1, "motion": can}), HERE, "draft")
         self.assertIn("moves the arms", fluid.refusal(one, 3 * 3600))                                 # one character too
 
+    def test_cats_plan_and_stay_off_the_pc(self):
+        sc = tiny(cats=[{"at": "C", "coat": "orange-tabby", "acts": [{"t": 1.5, "pose": "sit", "do": "lookup"},
+                                                                      {"t": 0, "pose": "walk", "speed": 0.1}]},
+                        {"at": [0.05, 0.02, 0.1], "size": 1.2}],
+                  camera={"focus": {"cat": 1}})
+        opt, _ = fluid.resolve(sc, HERE, "draft")
+        a, b = opt["cats"]
+        self.assertEqual([x["t"] for x in a["acts"]], [0.0, 1.5])                      # in time order
+        self.assertEqual(a["acts"][0], {"t": 0.0, "pose": "walk", "do": "idle", "speed": 0.1})
+        self.assertEqual((b["coat"], b["at"], b["size"], b["dry"], b["wet"]), ("brown-tabby", [0.05, 0.02, 0.1], 1.2, 20.0, 0.0))
+        self.assertEqual(b["acts"], [{"t": 0.0, "pose": "stand", "do": "idle"}])
+        self.assertNotEqual(a["seed"], b["seed"])
+        self.assertGreaterEqual(opt["keep"][1][2], 0.1 + 0.25 * 1.2)                   # room over the raised one
+        self.assertEqual(opt["camera"]["focus"], {"cat": 1})
+        self.assertIn("cats", fluid.refusal(opt, 3 * 3600))
+        self.assertIn("x1920", fluid.summary(opt))   # a cat's "size" never takes the frame size's name (2026-11-29)
+
+    def test_a_cat_hops_down(self):
+        sc = tiny(cats=[{"at": "C", "acts": [{"t": 0, "pose": "stand"}, {"t": 1, "pose": "hop", "drop": 0.15},
+                                             {"t": 2, "pose": "walk"}]}])
+        opt, _ = fluid.resolve(sc, HERE, "draft")
+        self.assertEqual(opt["cats"][0]["acts"][1], {"t": 1.0, "pose": "hop", "do": "idle", "drop": 0.15, "reach": 0.12})
+        self.assertNotIn("drop", opt["cats"][0]["acts"][2])
+        with self.assertRaises(SystemExit):
+            fluid.resolve(tiny(cats=[{"acts": [{"t": 0, "pose": "hop", "drop": 2}]}]), HERE, "draft")
+
+    def test_a_cat_rides_a_prop_on_a_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "car.glb").write_bytes(b"glTF")
+            sc = tiny(props=[{"file": "car.glb", "at": [0, 0], "height": 0.12,
+                              "path": [{"t": 2, "at": [0.5, 0, 0], "rot": 10}, {"t": 0}]}],
+                      cats=[{"at": [0, 0, 0.03], "ride": 0, "acts": [{"t": 0, "pose": "sit", "do": "steer"}]}])
+            opt, _ = fluid.resolve(sc, Path(d), "draft")
+            path = opt["props"][0]["path"]
+            self.assertEqual([k["t"] for k in path], [0.0, 2.0])
+            self.assertEqual((path[0]["at"], path[0]["rot"], path[1]["at"], path[1]["rot"]),
+                             ([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.0, 10.0]))
+            self.assertEqual(opt["cats"][0]["ride"], 0)
+            for extra in ({"cats": [{"ride": 1}]}, {"props": [{"file": "car.glb", "path": [{"at": [0, 0]}]}]},
+                          {"props": [{"file": "car.glb", "collide": "sphere", "path": [{"t": 0}]}]}):
+                with self.subTest(extra=extra), self.assertRaises(SystemExit):
+                    fluid.resolve(tiny(**{"props": [{"file": "car.glb"}], **extra}), Path(d), "draft")
+
+    def test_bad_cat_keys_are_refused(self):
+        bad = ({"cats": {"at": "C"}}, {"cats": ["C"]}, {"cats": [{"coat": "plaid"}]}, {"cats": [{"size": 9}]},
+               {"cats": [{"acts": [{"pose": "sit"}]}]}, {"cats": [{"acts": [{"t": 0, "pose": "fly"}]}]},
+               {"cats": [{"acts": [{"t": 0, "do": "bark"}]}]}, {"cats": [{"acts": []}]},
+               {"cats": [{}], "camera": {"focus": {"cat": 1}}}, {"cats": [{"wet": 2}]})
+        for extra in bad:
+            with self.subTest(extra=extra), self.assertRaises(SystemExit):
+                fluid.resolve(tiny(**extra), HERE, "draft")
+
     def test_bad_arm_keys_are_refused(self):
         for arms in ({"X": [0, 1, 0]}, {}, {"R": [0, 0, 0]}, {"R": [1, 2]}, {"R": [[0, 1, 0], [0, "up", 0]]}, [0, 1, 0]):
             with self.subTest(arms=arms), self.assertRaises(SystemExit):

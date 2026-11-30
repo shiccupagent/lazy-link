@@ -48,7 +48,9 @@ The scene file (JSON; numbers in metres, seconds and degrees; video/examples/flu
                that gives way; browser renderer only)
   "props"     models in the set (browser renderer only): {"file": "flower.glb", "at": "C" | [x, y] | [x, y, z],
                "height": 0.06 (fits the model) or "scale": 1, "rot": degrees about z or [x, y, z],
-               "collide": "box" (its bounding box) | "sphere" | "none"}. --plan copies the files beside the plan.
+               "collide": "box" (its bounding box) | "sphere" | "none", "path": [{"t": 0, "at": [x, y, z], "rot": 0}, ...]
+               (it moves through those keys, smoothly; a moving prop's solid is its box)}. --plan copies the files
+               beside the plan.
   "character" {"file": "bear.blend" | "bear.glb", "at": "C" | [x, y] | [x, y, z], "height": 0.32, "facing": 0, "motion": "sip",
                "action": null, "exclude": ["Backdrop"], "no_collide": []}
                or "look": a Swishi look for a browser renderer that reads --plan: a partial look, {"outfit": "farmer"}
@@ -63,16 +65,27 @@ The scene file (JSON; numbers in metres, seconds and degrees; video/examples/flu
                Appending keeps meshes, hair curves, armatures and empties; lights, cameras and names in "exclude"
                stay behind. The liquid hits every mesh except names in "no_collide".
   "characters" a list of characters like "character" (a crowd on the rooftops); browser renderer only past the first
+  "cats"      kittens (browser renderer only): {"at": "C" | [x, y] | [x, y, z], "facing": 0, "size": 1 (a kitten about
+               22 cm nose to rump), "coat": "brown-tabby" (CAT_COATS), "wet": 0 (1 = soaked from the start), "dry": 20 (seconds to dry),
+               "acts": [{"t": 0, "pose": "sit", "do": "lookup"}, ...]}: from each "t" (sim seconds) the cat takes a
+               "pose" (CAT_POSES; "walk" goes at "speed" m/s turning "turn" degrees a second; "hop" jumps down
+               "drop" metres and "reach" forward: lands about 0.5 s after its "t", settled by 0.9 s) and does "do"
+               (CAT_DOES), easing into it. Its fur gets wet where the liquid touches it, drips, and dries back.
+               "ride": i puts it in prop i (a car) and it goes where the prop goes
   "camera"    {"lens": 30, "fstop": 4, "keys": [{"t": 0, "from": [x, y, z], "to": [x, y, z]}, ...]}, positions
                relative to the (first) character's middle (or the maze's middle with no character); left out = a slow
-               push-in. "focus": metres, "target" (the "to" point) or {"character": i} sets what is sharp; a browser
-               renderer blurs by "fstop" only when "focus" is given
+               push-in. "focus": metres, "target" (the "to" point), {"character": i} or {"cat": i} sets what is sharp;
+               a browser renderer blurs by "fstop" only when "focus" is given
   "light"     {"sun": [azimuth, elevation], "strength": 3.5, "sky": 1.0, "exposure": 0, "colour": "#fff4e6"}
   "ground"    {"show": true, "colour": "#6f6a60", "colour2": "#b3a998"} (pebbles around the slab)
 """
 import argparse
 import json
 import math
+
+CAT_COATS = ("brown-tabby", "orange-tabby", "grey-tabby", "cream", "black", "tuxedo", "calico")   # realtime/cat.ts COATS
+CAT_POSES = ("stand", "sit", "lie", "walk", "hop")
+CAT_DOES = ("idle", "lookup", "lap", "lick", "wash", "groom", "shake", "noses", "steer")
 import os
 import shutil
 import sys
@@ -400,6 +413,22 @@ def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, fu
         if collide not in ("box", "sphere", "none"):
             die(f"prop {i} \"collide\" is \"box\", \"sphere\" or \"none\"")
         p = {"file": f.name, "at": place(pr.get("at", [0, 0]), pr.get("z", 0.0), f"prop {i}"), "rot": rot, "collide": collide}
+        if pr.get("path") is not None:
+            path = pr["path"]
+            if not isinstance(path, list) or not path:
+                die(f"prop {i} \"path\" is a list of {{\"t\": seconds, \"at\": [x, y, z], \"rot\": degrees}}")
+            keys = []
+            for j, k in enumerate(path):
+                if not isinstance(k, dict) or not isinstance(k.get("t"), (int, float)) or k["t"] < 0:
+                    die(f"prop {i} path key {j} needs a \"t\" (sim seconds, 0 or more)")
+                kr = k.get("rot", rot)
+                kr = [0.0, 0.0, float(kr)] if isinstance(kr, (int, float)) else [float(v) for v in kr]
+                if len(kr) != 3:
+                    die(f"prop {i} path key {j} \"rot\" is degrees about z, or [x, y, z] degrees")
+                keys.append({"t": float(k["t"]), "at": place(k.get("at", p["at"]), k.get("z", p["at"][2]), f"prop {i} path key {j}"), "rot": kr})
+            p["path"] = sorted(keys, key=lambda k: k["t"])
+            if collide == "sphere":
+                die(f"prop {i}: a prop with a \"path\" takes \"collide\": \"box\" or \"none\" (a sphere stays where it starts)")
         if pr.get("height") is not None:
             p["height"] = float(pr["height"])
         else:
@@ -410,14 +439,64 @@ def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, fu
         files.append((f, f"props/{f.name}"))
         top = max(top, p["at"][2] + p.get("height", 0.1))
 
+    cats = []
+    listed_cats = scene.get("cats", [])
+    if not isinstance(listed_cats, list):
+        die("\"cats\" is a list of cats")
+    for i, ct in enumerate(listed_cats):
+        what = f"cat {i}"
+        if not isinstance(ct, dict):
+            die(f"{what} is an object: {{\"at\": \"C\", \"coat\": \"brown-tabby\", \"acts\": [...]}}")
+        coat = ct.get("coat", "brown-tabby")
+        if coat not in CAT_COATS:
+            die(f"{what} \"coat\" is one of {', '.join(CAT_COATS)}")
+        csize = float(ct.get("size", 1.0))   # never `size`: that name is the frame size summary() prints
+        if not 0 <= float(ct.get("wet", 0)) <= 1:
+            die(f"{what} \"wet\" is 0 (dry) to 1 (soaked)")
+        if not 0.3 <= csize <= 3:
+            die(f"{what} \"size\" is 0.3 to 3 (1 = a kitten about 22 cm long)")
+        acts = ct.get("acts", [{"t": 0, "pose": "stand", "do": "idle"}])
+        if not isinstance(acts, list) or not acts:
+            die(f"{what} \"acts\" is a list of {{\"t\": seconds, \"pose\": ..., \"do\": ...}}")
+        out_acts = []
+        for j, a in enumerate(acts):
+            if not isinstance(a, dict) or not isinstance(a.get("t", None), (int, float)) or a["t"] < 0:
+                die(f"{what} act {j} needs a \"t\" (sim seconds, 0 or more)")
+            if a.get("pose", "stand") not in CAT_POSES:
+                die(f"{what} act {j} \"pose\" is one of {', '.join(CAT_POSES)}")
+            if a.get("do", "idle") not in CAT_DOES:
+                die(f"{what} act {j} \"do\" is one of {', '.join(CAT_DOES)}")
+            act = {"t": float(a["t"]), "pose": a.get("pose", "stand"), "do": a.get("do", "idle")}
+            for k in ("speed", "turn"):
+                if k in a:
+                    act[k] = float(a[k])
+            for k, d in (("drop", 0.1), ("reach", 0.12)):
+                if act["pose"] == "hop":
+                    act[k] = float(a.get(k, d))
+                    if not 0 <= act[k] <= 0.5:
+                        die(f"{what} act {j} \"{k}\" is 0 to 0.5 m")
+            out_acts.append(act)
+        ride = ct.get("ride")
+        if ride is not None and not (isinstance(ride, int) and 0 <= ride < len(props)):
+            die(f"{what} \"ride\" is the index of a prop")
+        cat = {"at": place(ct.get("at", "C"), ct.get("z", 0.0), what), "facing": float(ct.get("facing", 0)), "size": csize,
+               "coat": coat, "acts": sorted(out_acts, key=lambda a: a["t"]), "dry": float(ct.get("dry", 20)), "wet": float(ct.get("wet", 0)), "seed": int(ct.get("seed", 7 + 13 * i))}
+        if ride is not None:
+            cat["ride"] = ride
+        cats.append(cat)
+        top = max(top, cat["at"][2] + 0.25 * csize)
+    if not ch and cats:
+        anchor = [cats[0]["at"][0], cats[0]["at"][1], cats[0]["at"][2] + 0.09 * cats[0]["size"]]
+
     cam = dict(scene.get("camera", {}))
-    S = max(ch["height"] if ch else 0.0, 3 * cell)
+    S = max(ch["height"] if ch else (0.2 * cats[0]["size"] if cats else 0.0), 3 * cell)
     keys = cam.get("keys") or [{"t": 0.0, "from": [0.08 * S, -1.25 * S, 1.1 * S], "to": [0, 0, -0.2 * S]},
                                {"t": secs, "from": [0.03 * S, -0.85 * S, 0.75 * S], "to": [0, 0, -0.05 * S]}]
     focus = cam.get("focus")
     if focus is not None and not (focus == "target" or (isinstance(focus, (int, float)) and focus > 0) or (
-            isinstance(focus, dict) and isinstance(focus.get("character"), int) and 0 <= focus["character"] < len(chars))):
-        die("camera \"focus\" is metres, \"target\" or {\"character\": i} (an index into the characters)")
+            isinstance(focus, dict) and isinstance(focus.get("character"), int) and 0 <= focus["character"] < len(chars)) or (
+            isinstance(focus, dict) and isinstance(focus.get("cat"), int) and 0 <= focus["cat"] < len(cats))):
+        die("camera \"focus\" is metres, \"target\", {\"character\": i} or {\"cat\": i} (an index into the characters or cats)")
     cam_out = {"lens": cam.get("lens", 30), "fstop": cam.get("fstop", 4.0), **({"focus": focus} if focus is not None else {}),
                "keys": [dict(k, **{"from": [a + o for a, o in zip(anchor, k["from"])],
                                    "to": [a + o for a, o in zip(anchor, k["to"])]}) for k in keys]}
@@ -439,7 +518,7 @@ def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, fu
         "slab": [[bx0 - margin, by0 - margin, -SLAB_THICK], [bx1 + margin, by1 + margin, 0.0]],
         "grid": {"origin": origin, "shape": shape},
         "keep": [[dom_lo[0], dom_lo[1], -2 * dx], [dom_hi[0], dom_hi[1], dom_hi[2]]],
-        "character": ch, "characters": chars, "props": props, "camera": cam_out, "solids": solids,
+        "character": ch, "characters": chars, "cats": cats, "props": props, "camera": cam_out, "solids": solids,
         "light": dict({"sun": [210, 38], "strength": 3.0, "sky": 0.4, "exposure": -0.8, "colour": "#fff4e6"},
                       **scene.get("light", {})),
         "ground": dict({"show": True}, **scene.get("ground", {})),
@@ -482,6 +561,7 @@ def refusal(opt, timeout):
              for k in ((ch or {}).get("motion") or {}).get("keys", [])]
     browser = [why for why, on in (
         ("it has several characters", len(opt.get("characters") or []) > 1),
+        ("it has cats", bool(opt.get("cats"))),
         ("a motion moves the arms", any("arms" in k for k in moves)),
         ("it has props", bool(opt.get("props"))),
         ("a solid opens part way", any("open" in s for s in opt.get("solids", [])))) if on]
