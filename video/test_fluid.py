@@ -121,6 +121,63 @@ class Solids(unittest.TestCase):
                 fluid.resolve(tiny(solids=[s]), HERE, "draft")
 
 
+class BrowserScenes(unittest.TestCase):
+    """Keys a browser renderer plays from --plan: a crowd, props, solids that open, focus, sun colour, liquid looks."""
+
+    def test_a_village_plans_and_is_kept_off_the_pc(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "flower.glb").write_bytes(b"glTF")
+            sc = tiny(rows=("#####", "#SAB#", "#####"),
+                      solids=[{"min": [-0.1, -0.05, 0.3], "max": [0.1, 0.05, 0.32], "open": 1.5},
+                              {"min": [-0.2, 0.0, 0.0], "max": [-0.18, 0.02, 0.1], "show": False}],
+                      characters=[{"look": {"outfit": "farmer"}, "at": "A"}, {"seed": 3, "at": [0.1, 0.0, 0.125], "height": 0.12}],
+                      props=[{"file": "flower.glb", "at": "B", "height": 0.06, "rot": 30}],
+                      camera={"focus": {"character": 1}}, light={"sun": [250, 12], "colour": "#ffb469"}, seconds=3)
+            opt, files = fluid.resolve(sc, Path(d), "draft")
+            a, b = opt["characters"]
+            self.assertEqual(opt["character"], a)                              # the first one, for the PC's single slot
+            self.assertEqual((b["look"], b["at"], b["height"]), ({"seed": 3}, [0.1, 0.0, 0.125], 0.12))
+            self.assertGreaterEqual(opt["keep"][1][2], 0.125 + 0.12)          # room over the rooftop one
+            self.assertEqual(opt["props"][0]["rot"], [0.0, 0.0, 30.0])
+            self.assertEqual((opt["props"][0]["file"], opt["props"][0]["collide"]), ("flower.glb", "box"))
+            self.assertEqual([dest for _, dest in files], ["props/flower.glb"])
+            self.assertEqual((opt["solids"][0]["open"], opt["solids"][1]["show"]), (1.5, False))
+            self.assertEqual((opt["camera"]["focus"], opt["light"]["colour"]), ({"character": 1}, "#ffb469"))
+            why = fluid.refusal(opt, 3 * 3600)
+            for part in ("several characters", "props", "opens"):
+                self.assertIn(part, why)
+
+    def test_plan_copies_props_beside_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "art").mkdir()
+            (d / "art" / "can.glb").write_bytes(b"glTF-can")
+            sc = tiny(props=[{"file": "art/can.glb", "at": [0, 0]}])
+            (d / "scene.json").write_text(json.dumps(sc))
+            (d / "page").mkdir()
+            import subprocess
+            r = subprocess.run([sys.executable, str(HERE / "fluid.py"), str(d / "scene.json"), "--quality", "draft",
+                                "--plan", str(d / "page" / "plan.json")], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((d / "page" / "can.glb").read_bytes(), b"glTF-can")
+            self.assertEqual(json.loads((d / "page" / "plan.json").read_text())["props"][0]["file"], "can.glb")
+
+    def test_liquid_browser_look_merges_key_by_key(self):
+        opt, _ = fluid.resolve(tiny(liquid={"type": "water", "browser": {"env": 0.4}}), HERE, "draft")
+        self.assertEqual(opt["liquid"]["browser"], {"milky": 0, "scattering": 0.0, "attenuation": 1.5, "env": 0.4})
+        self.assertEqual(fluid.resolve(tiny(liquid="milk"), HERE, "draft")[0]["liquid"]["browser"]["milky"], 1)
+
+    def test_bad_village_keys_are_refused(self):
+        bad = ({"characters": {"seed": 1}}, {"characters": [{"seed": 1}], "character": {"seed": 2}},
+               {"characters": [{"at": "C"}]}, {"characters": [{"seed": 1, "at": [1]}]},
+               {"props": [{"file": "missing.glb"}]}, {"props": [{}]},
+               {"solids": [{"min": [0, 0, 0], "max": [0.1, 0.1, 0.1], "open": 99}]},
+               {"camera": {"focus": {"character": 4}}}, {"camera": {"focus": -1}})
+        for extra in bad:
+            with self.subTest(extra=extra), self.assertRaises(SystemExit):
+                fluid.resolve(tiny(**extra), HERE, "draft")
+
+
 class Inflows(unittest.TestCase):
     def test_layers_fill_the_mouth_and_capacity_covers_the_run(self):
         opt, _ = fluid.resolve(tiny(), HERE, "draft")

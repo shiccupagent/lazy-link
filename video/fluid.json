@@ -45,7 +45,7 @@
     "drop_particles": true
   },
   "liquids": {
-    "_doc": "viscosity in Pa*s (the solver), density in kg/m^3, tension = how much a stretched surface may pull back (0 = splashes break into drops freely), friction on solids; the rest is the Cycles look.",
+    "_doc": "viscosity in Pa*s (the solver), density in kg/m^3, tension = how much a stretched surface may pull back (0 = splashes break into drops freely), friction on solids; the rest is the Cycles look. \"browser\" is the look for a browser renderer reading --plan: milky (0 clear, 1 an opaque milk-like body), scattering (light thrown back out, 0-1), attenuation (metres of liquid until light takes on the colour), env (reflection strength), thickness (honey-like slowness, about 20 for honey).",
     "milk": {
       "colour": "#f8f6f0",
       "viscosity": 0.003,
@@ -61,7 +61,12 @@
         0.82,
         0.6
       ],
-      "subsurface_scale": 0.004
+      "subsurface_scale": 0.004,
+      "browser": {
+        "milky": 1,
+        "scattering": 0.9,
+        "attenuation": 0.002
+      }
     },
     "water": {
       "colour": "#e8f4ff",
@@ -72,7 +77,13 @@
       "roughness": 0.0,
       "ior": 1.333,
       "transmission": 1.0,
-      "absorption": 0.6
+      "absorption": 0.6,
+      "browser": {
+        "milky": 0,
+        "scattering": 0.0,
+        "attenuation": 1.5,
+        "env": 1.0
+      }
     },
     "juice": {
       "colour": "#ff8a1c",
@@ -110,7 +121,13 @@
       "roughness": 0.02,
       "ior": 1.5,
       "transmission": 1.0,
-      "absorption": 40.0
+      "absorption": 40.0,
+      "browser": {
+        "milky": 0,
+        "scattering": 0.3,
+        "attenuation": 0.05,
+        "thickness": 20
+      }
     },
     "slime": {
       "colour": "#69e64a",

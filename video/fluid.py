@@ -32,7 +32,8 @@ The scene file (JSON; numbers in metres, seconds and degrees; video/examples/flu
                "margin": 0.4, "spill": 0.1}. In rows, # is a wall block, . or space is open floor, ~ is open floor
                that starts under liquid ("pool" deep), and a letter marks a named open spot. Row 0 is the far side.
   "liquid"    a name from video/fluid.json "liquids" (milk, water, juice, chocolate, honey, slime, paint), or
-               {"type": "milk", "colour": "#...", "viscosity": 0.01, ...} to change any of its numbers
+               {"type": "milk", "colour": "#...", "viscosity": 0.01, ...} to change any of its numbers;
+               "browser": {"milky", "scattering", "attenuation", "env", "thickness"} is the look a browser renderer uses
   "emitters"  where liquid comes from, any number of:
                {"at": "S", "z": 0.05, "velocity": [0.9, 0, 0], "radius": 0.035, "start": 0, "end": 6}
                  a pipe: a disk (or "shape": "rect", "size": [w, h]) pouring at that speed; "at" is a spot letter
@@ -41,21 +42,29 @@ The scene file (JSON; numbers in metres, seconds and degrees; video/examples/flu
                  a box of liquid dropped in at "start" (a dam to break)
   "pool"      depth of the ~ cells at the start (default a third of the wall height)
   "solids"    extra boxes anywhere in the set, solid to the liquid and drawn in their own colour (a shelf over the
-               character, a honeycomb): {"min": [x, y, z], "max": [x, y, z]} or {"at": "C" | [x, y], "size": [w, d, h],
-               "z": bottom}, with "colour" ("#c8902a"), "gloss" (0.4) and "bevel" (0.004)
-  "character" {"file": "bear.blend" | "bear.glb", "at": "C", "height": 0.32, "facing": 0, "motion": "sip",
+               character, a honeycomb, houses, a water tank): {"min": [x, y, z], "max": [x, y, z]} or {"at": "C" | [x, y],
+               "size": [w, d, h], "z": bottom}, with "colour" ("#c8902a"), "gloss" (0.4), "bevel" (0.004), "show"
+               (true; false = an unseen wall) and "open": seconds (the box is taken away then: a gate, a tank wall
+               that gives way; browser renderer only)
+  "props"     models in the set (browser renderer only): {"file": "flower.glb", "at": "C" | [x, y] | [x, y, z],
+               "height": 0.06 (fits the model) or "scale": 1, "rot": degrees about z or [x, y, z],
+               "collide": "box" (its bounding box) | "sphere" | "none"}. --plan copies the files beside the plan.
+  "character" {"file": "bear.blend" | "bear.glb", "at": "C" | [x, y] | [x, y, z], "height": 0.32, "facing": 0, "motion": "sip",
                "action": null, "exclude": ["Backdrop"], "no_collide": []}
                or "look": a Swishi look for a browser renderer that reads --plan: a partial look, {"outfit": "farmer"}
-               or {"seed": 7}; a look-only character plans and checks but cannot be sent (export a .glb from the
-               page and give "file")
+               or {"seed": 7} ("seed": 7 on the character is the same); a look-only character plans and checks but
+               cannot be sent (export a .glb from the page and give "file")
                or "build": {"script": "make_bear.py", "files": ["rig.py"], "args": ["--shots", "none"]} in place of
                "file": a Blender script that makes the character on the PC (run with -P, then saved). Paths are
                relative to the scene file. "motion" is a name from fluid.json "motions" or {"loop": s, "keys": [...]}.
                Appending keeps meshes, hair curves, armatures and empties; lights, cameras and names in "exclude"
                stay behind. The liquid hits every mesh except names in "no_collide".
+  "characters" a list of characters like "character" (a crowd on the rooftops); browser renderer only past the first
   "camera"    {"lens": 30, "fstop": 4, "keys": [{"t": 0, "from": [x, y, z], "to": [x, y, z]}, ...]}, positions
-               relative to the character's middle (or the maze's middle with no character); left out = a slow push-in
-  "light"     {"sun": [azimuth, elevation], "strength": 3.5, "sky": 1.0, "exposure": 0}
+               relative to the (first) character's middle (or the maze's middle with no character); left out = a slow
+               push-in. "focus": metres, "target" (the "to" point) or {"character": i} sets what is sharp; a browser
+               renderer blurs by "fstop" only when "focus" is given
+  "light"     {"sun": [azimuth, elevation], "strength": 3.5, "sky": 1.0, "exposure": 0, "colour": "#fff4e6"}
   "ground"    {"show": true, "colour": "#6f6a60", "colour2": "#b3a998"} (pebbles around the slab)
 """
 import argparse
@@ -174,7 +183,7 @@ def spot(spots, key, cell, what):
     if isinstance(key, str):
         if key not in spots:
             die(f"{what}: the maze has no spot {key!r} (it has {sorted(spots)})")
-        if len(spots[key]) > 1 and what == "character":
+        if len(spots[key]) > 1 and what.startswith("character"):
             die(f"character: spot {key!r} appears {len(spots[key])} times in the maze; use a letter once")
         return [(x + cell / 2, y + cell / 2) for x, y in spots[key]]
     return [tuple(key[:2])]
@@ -187,7 +196,10 @@ def liquid_of(scene):
     if kind not in SETTINGS["liquids"]:
         die(f"liquid {kind!r} is not one of {sorted(k for k in SETTINGS['liquids'] if not k.startswith('_'))}")
     out = dict(SETTINGS["liquids"][kind])
+    browser = dict(out.get("browser", {}), **spec.get("browser", {}))   # merged key by key, like the rest
     out.update({k: v for k, v in spec.items() if v is not None})
+    if browser:
+        out["browser"] = browser
     out["type"] = kind
     return out
 
@@ -274,48 +286,105 @@ def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, fu
         if any(hi[k] <= lo[k] for k in range(3)):
             die(f"solid {i} has no volume: min {lo} max {hi}")
         lo, hi = [round(v, 6) for v in lo], [round(v, 6) for v in hi]
-        solids.append({"min": lo, "max": hi, "colour": s.get("colour", "#c8902a"), "gloss": s.get("gloss", 0.4),
-                       "bevel": s.get("bevel", 0.004)})
+        sd = {"min": lo, "max": hi, "colour": s.get("colour", "#c8902a"), "gloss": s.get("gloss", 0.4),
+              "bevel": s.get("bevel", 0.004), "show": bool(s.get("show", True))}
+        if s.get("open") is not None:
+            if not 0 <= float(s["open"]) <= secs:
+                die(f"solid {i} \"open\" is a time in seconds within the clip (0-{secs:g})")
+            sd["open"] = float(s["open"])
+        solids.append(sd)
         top = max(top, hi[2])
 
-    ch = None
-    anchor = [(bx0 + bx1) / 2, (by0 + by1) / 2, wh * 0.5]
-    if scene.get("character"):
-        c = dict(scene["character"])
+    def place(where, z, what):
+        """A spot letter, [x, y] (on the floor, or at "z") or [x, y, z] -> [x, y, z]."""
+        if isinstance(where, str):
+            x, y = spot(spots, where, cell, what)[0]
+            return [x, y, float(z)]
+        if isinstance(where, (list, tuple)) and len(where) in (2, 3):
+            return [float(where[0]), float(where[1]), float(where[2]) if len(where) == 3 else float(z)]
+        die(f"{what} \"at\" is a spot letter, [x, y] or [x, y, z]")
+
+    def character_of(c, what):
+        c = dict(c)
+        if c.get("seed") is not None and c.get("look") is None:
+            c["look"] = {"seed": c["seed"]}
         ch = {k: c[k] for k in ("height", "facing", "exclude", "no_collide", "action") if k in c}
         ch.setdefault("height", 0.32)
         ch["motion"] = motion_of(c.get("motion"))
-        at = spot(spots, c.get("at", "C"), cell, "character")[0]
-        ch["at"] = [at[0], at[1], c.get("z", 0.0)]
-        anchor = [at[0], at[1], ch["at"][2] + ch["height"] * 0.45]
-        top = max(top, ch["at"][2] + ch["height"] * 1.25)
+        ch["at"] = place(c.get("at", "C"), c.get("z", 0.0), what)
         if c.get("build"):
             b = c["build"]
             script = (base / b["script"]).resolve()
             extra = [(base / f).resolve() for f in b.get("files", [])]
             for f in [script, *extra]:
                 if not f.is_file():
-                    die(f"character build file {f} not found")
+                    die(f"{what} build file {f} not found")
                 files.append((f, f"character/{f.name}"))
             ch["build"] = {"script": script.name, "args": [str(a) for a in b.get("args", [])]}
         elif c.get("file"):
             f = (base / c["file"]).resolve()
             if not f.is_file() or f.suffix.lower() not in (".blend", ".glb", ".gltf"):
-                die(f"character file {f} is not a .blend, .glb or .gltf")
+                die(f"{what} file {f} is not a .blend, .glb or .gltf")
             files.append((f, f"character/{f.name}"))
             ch["file"] = f.name
         elif c.get("look") is not None:
             if not isinstance(c["look"], dict):
-                die("character \"look\" is an object: look fields, {\"outfit\": \"farmer\"} or {\"seed\": 7}")
+                die(f"{what} \"look\" is an object: look fields, {{\"outfit\": \"farmer\"}} or {{\"seed\": 7}}")
             ch["look"] = c["look"]
         else:
-            die("character needs a \"file\", a \"build\" or a \"look\"")
+            die(f"{what} needs a \"file\", a \"build\", a \"look\" or a \"seed\"")
+        return ch
+
+    listed = scene.get("characters")
+    if listed is not None and scene.get("character"):
+        die("give \"character\" or \"characters\", not both")
+    if listed is not None and not isinstance(listed, list):
+        die("\"characters\" is a list of characters")
+    listed = listed if listed is not None else ([scene["character"]] if scene.get("character") else [])
+    chars = [character_of(c, f"character {i}" if len(listed) > 1 else "character") for i, c in enumerate(listed)]
+    ch = chars[0] if chars else None
+    anchor = [(bx0 + bx1) / 2, (by0 + by1) / 2, wh * 0.5]
+    if ch:
+        anchor = [ch["at"][0], ch["at"][1], ch["at"][2] + ch["height"] * 0.45]
+    for c in chars:
+        top = max(top, c["at"][2] + c["height"] * 1.25)
+
+    props, prop_names = [], {}
+    for i, pr in enumerate(scene.get("props", [])):
+        if not isinstance(pr, dict) or not pr.get("file"):
+            die(f"prop {i} needs a \"file\" (.glb or .gltf)")
+        f = (base / pr["file"]).resolve()
+        if not f.is_file() or f.suffix.lower() not in (".glb", ".gltf"):
+            die(f"prop {i}: {f} is not a .glb or .gltf file")
+        if prop_names.setdefault(f.name, f) != f:
+            die(f"prop {i}: two different prop files are both named {f.name}; rename one")
+        rot = pr.get("rot", 0)
+        rot = [0.0, 0.0, float(rot)] if isinstance(rot, (int, float)) else [float(v) for v in rot]
+        if len(rot) != 3:
+            die(f"prop {i} \"rot\" is degrees about z, or [x, y, z] degrees")
+        collide = {True: "box", False: "none", None: "none"}.get(pr.get("collide", "box"), pr.get("collide", "box"))
+        if collide not in ("box", "sphere", "none"):
+            die(f"prop {i} \"collide\" is \"box\", \"sphere\" or \"none\"")
+        p = {"file": f.name, "at": place(pr.get("at", [0, 0]), pr.get("z", 0.0), f"prop {i}"), "rot": rot, "collide": collide}
+        if pr.get("height") is not None:
+            p["height"] = float(pr["height"])
+        else:
+            p["scale"] = float(pr.get("scale", 1.0))
+        if p.get("height", 1) <= 0 or p.get("scale", 1) <= 0:
+            die(f"prop {i} needs a positive \"height\" or \"scale\"")
+        props.append(p)
+        files.append((f, f"props/{f.name}"))
+        top = max(top, p["at"][2] + p.get("height", 0.1))
 
     cam = dict(scene.get("camera", {}))
     S = max(ch["height"] if ch else 0.0, 3 * cell)
     keys = cam.get("keys") or [{"t": 0.0, "from": [0.08 * S, -1.25 * S, 1.1 * S], "to": [0, 0, -0.2 * S]},
                                {"t": secs, "from": [0.03 * S, -0.85 * S, 0.75 * S], "to": [0, 0, -0.05 * S]}]
-    cam_out = {"lens": cam.get("lens", 30), "fstop": cam.get("fstop", 4.0),
+    focus = cam.get("focus")
+    if focus is not None and not (focus == "target" or (isinstance(focus, (int, float)) and focus > 0) or (
+            isinstance(focus, dict) and isinstance(focus.get("character"), int) and 0 <= focus["character"] < len(chars))):
+        die("camera \"focus\" is metres, \"target\" or {\"character\": i} (an index into the characters)")
+    cam_out = {"lens": cam.get("lens", 30), "fstop": cam.get("fstop", 4.0), **({"focus": focus} if focus is not None else {}),
                "keys": [dict(k, **{"from": [a + o for a, o in zip(anchor, k["from"])],
                                    "to": [a + o for a, o in zip(anchor, k["to"])]}) for k in keys]}
 
@@ -336,8 +405,9 @@ def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, fu
         "slab": [[bx0 - margin, by0 - margin, -SLAB_THICK], [bx1 + margin, by1 + margin, 0.0]],
         "grid": {"origin": origin, "shape": shape},
         "keep": [[dom_lo[0], dom_lo[1], -2 * dx], [dom_hi[0], dom_hi[1], dom_hi[2]]],
-        "character": ch, "camera": cam_out, "solids": solids,
-        "light": dict({"sun": [210, 38], "strength": 3.0, "sky": 0.4, "exposure": -0.8}, **scene.get("light", {})),
+        "character": ch, "characters": chars, "props": props, "camera": cam_out, "solids": solids,
+        "light": dict({"sun": [210, 38], "strength": 3.0, "sky": 0.4, "exposure": -0.8, "colour": "#fff4e6"},
+                      **scene.get("light", {})),
         "ground": dict({"show": True}, **scene.get("ground", {})),
         "render": {"samples": scene.get("samples", Q["samples"]), "percent": Q["percent"],
                    "engine": engine or scene.get("engine", "cycles"), "eevee_samples": Q.get("eevee_samples", 64)},
@@ -374,6 +444,13 @@ def refusal(opt, timeout):
     timeout), or None. --check prints it; a real run stops on it before anything is sent."""
     e, most = opt["estimate"], SETTINGS["solver"].get("gpu_gb_max", 21)
     c = opt.get("character")
+    browser = [why for why, on in (
+        ("it has several characters", len(opt.get("characters") or []) > 1),
+        ("it has props", bool(opt.get("props"))),
+        ("a solid opens part way", any("open" in s for s in opt.get("solids", [])))) if on]
+    if browser:
+        return (f"{' and '.join(browser)}, which only a browser renderer plays; the PC job takes one character, "
+                "solids that stay put and no props")
     if c and "look" in c and not (c.get("file") or c.get("build")):
         return ("the character is a Swishi \"look\", which only a browser renderer builds; for the PC export it as a "
                 ".glb from that renderer and give the character a \"file\"")
@@ -419,7 +496,11 @@ def main():
     opt, files = resolve(scene, sp.parent, a.quality, a.seconds, a.layout, a.name, a.full, a.engine)
     print(summary(opt))
     if a.plan:
-        Path(a.plan).expanduser().write_text(json.dumps(opt, indent=1))
+        out = Path(a.plan).expanduser()
+        out.write_text(json.dumps(opt, indent=1))
+        for f, dest in files:   # props go beside the plan, where a browser renderer looks for them
+            if dest.startswith("props/") and (out.parent / f.name).resolve() != f:
+                shutil.copy2(f, out.parent / f.name)
         print(f"plan written to {a.plan}")
         return
     why = refusal(opt, a.timeout)

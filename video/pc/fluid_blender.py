@@ -205,6 +205,8 @@ def build_set(opt):
     slab = mesh_object("Slab", sv, sf, mat_plastic("Slab", mz.get("slab_colour", mz["colour"]), mz["gloss"]), set_coll)
     bevel(slab, mz["bevel"] * 2)
     for i, s in enumerate(opt.get("solids", [])):   # floating boxes (a shelf, a honeycomb), each in its own colour
+        if not s.get("show", True):   # an unseen wall: the liquid still meets it
+            continue
         v, f = box_mesh(s["min"], s["max"])
         o = mesh_object(f"Solid{i}", v, f, mat_plastic(f"Solid{i}", s["colour"], s["gloss"]), set_coll)
         bevel(o, s["bevel"])
@@ -242,6 +244,7 @@ def build_world(opt):
     bg.inputs["Strength"].default_value = li["sky"]
     sun_d = bpy.data.lights.new("Sun", "SUN")
     sun_d.energy = li["strength"]
+    sun_d.color = linear(li.get("colour", "#ffffff"))[:3]
     sun_d.angle = math.radians(li.get("softness_deg", 3.0))
     sun = bpy.data.objects.new("Sun", sun_d)
     sc.collection.objects.link(sun)
@@ -450,7 +453,10 @@ def build_camera(opt):
             cd.keyframe_insert("lens", frame=frame)
     if cam.get("fstop"):
         cd.dof.use_dof = True
-        cd.dof.focus_object = tgt
+        if isinstance(cam.get("focus"), (int, float)):   # metres from the camera; else the point it looks at
+            cd.dof.focus_distance = cam["focus"]
+        else:
+            cd.dof.focus_object = tgt
         cd.dof.aperture_fstop = cam["fstop"]
     sc.camera = co
 

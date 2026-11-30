@@ -67,8 +67,26 @@ A pipe above the solids (an emitter with a high `"z"`) or a block of liquid on t
 
 The character can also be a Swishi described by its look, for a browser renderer that reads `--plan` and builds the
 character the way the games do: `"character": {"look": {"outfit": "farmer"}, "at": "C", "height": 0.32}`. The look is any partial
-look object, `{"outfit": "<outfit id>"}` or `{"seed": 7}` for a random one. Such a scene plans and checks, but
-fluid.py will not send it to the PC, which has no way to build it; export it as a `.glb` from that renderer and give `"file"`.
+look object, `{"outfit": "<outfit id>"}` or `{"seed": 7}` for a random one (`"seed": 7` on the character is the
+same). Such a scene plans and checks, but fluid.py will not send it to the PC, which has no way to build it; export it
+as a `.glb` from that renderer and give `"file"`.
+
+### Keys for a browser renderer
+
+`--plan` also carries keys that only a browser renderer plays. fluid.py plans and checks them, but refuses to send a
+scene that uses them to the PC, and `--check` says why.
+
+| key | what it does |
+|---|---|
+| `"characters": [...]` | several characters, each like `"character"`, in place of it; `"at"` takes `[x, y, z]`, so one can stand on a roof |
+| `"props": [{"file", "at", "height" or "scale", "rot", "collide"}]` | models from `.glb` files, stood on their spot and fitted to `"height"`; `"collide"` is `"box"` (the default), `"sphere"` or `"none"`. `--plan` copies each file beside the plan, over any file of the same name |
+| solid `"open": seconds` | the box is taken away at that time: a tank wall that gives way, a gate. With a block of liquid behind it, it is also how a renderer without pipes makes a stream |
+| solid `"show": false` | an unseen wall the liquid still meets (the PC job honours this one) |
+| camera `"focus"` | metres, `"target"` (the point the camera looks at) or `{"character": i}`. A browser renderer blurs by `"fstop"` only when `"focus"` is given; the PC job focuses on the target, or at those metres |
+| light `"colour"` | the sun's colour (default `#fff4e6`; both renderers). A low sun such as `"sun": [250, 12]` with `"colour": "#ffb469"` is golden hour |
+| liquid `"browser"` | the browser look: `milky` (0 clear, 1 an opaque milk-like body), `scattering`, `attenuation` (metres), `env`, `thickness` (about 20 for honey). Milk, honey and water have them in fluid.json; a scene changes one key and keeps the rest |
+
+Times in a plan (motions, `"open"`) are simulation seconds.
 
 ## On this computer
 
