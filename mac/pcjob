@@ -223,8 +223,16 @@ def op_heartbeat_age():
 
 
 def op_status(job_id):
+    """A job's status.json, else cancelling / queued / missing. On Windows the runner replaces status.json with a
+    delete-and-move (pc/runner.ps1 Set-Status), so a read can find it there and then gone: retry for up to 2 s once it
+    has been seen (2026-11-30: a web-video job's first status read failed that way and the Mac gave up on a running
+    job)."""
     d = ROOT + "/jobs/" + job_id
-    return (f"$f='{ROOT}/jobs/{job_id}/status.json'; if (Test-Path $f) {{ Get-Content $f -Raw }} "
+    return (f"$f='{ROOT}/jobs/{job_id}/status.json'; $r=$null; $seen=$false; "
+            f"for ($i=0; $i -lt 20 -and $null -eq $r; $i++) {{ "
+            f"if (Test-Path $f) {{ $seen=$true; try {{ $r=Get-Content $f -Raw -ErrorAction Stop }} catch {{ Start-Sleep -Milliseconds 100 }} }} "
+            f"elseif ($seen) {{ Start-Sleep -Milliseconds 100 }} else {{ break }} }}; "
+            f"if ($null -ne $r) {{ $r }} elseif ($seen) {{ throw \"status.json of {job_id} would not read for 2 s\" }} "
             f"elseif (Test-Path '{ROOT}/jobs/{job_id}/cancel') {{ '{{\"state\":\"cancelling\"}}' }} "
             f"elseif (Test-Path '{ROOT}/jobs/{job_id}/ready') {{ '{{\"state\":\"queued\"}}' }} else {{ '{{\"state\":\"missing\"}}' }}",
             "d=" + q(d) + '; if [ -f "$d/status.json" ]; then cat "$d/status.json"; '
