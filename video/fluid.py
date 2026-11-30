@@ -113,7 +113,7 @@ DEFAULT_TIMEOUT = 3 * 3600
 LOCAL_MEMORY_GB = float(os.environ.get("FLUID_LOCAL_GB", "1.5"))
 WAIT_LIMIT = 3 * 3600
 SLAB_THICK = 0.05
-PC_FILES = ["fluid_run.py", "fluid_sim.py", "fluid_emit.py", "fluid_blender.py"]
+PC_FILES = ["fluid_run.py", "fluid_sim.py", "fluid_emit.py", "fluid_blender.py", "glb_plain.py"]
 
 PS1 = r"""$ErrorActionPreference = 'Continue'
 if (-not $env:BLENDER) { 'fluid: Blender is not installed on this PC'; exit 3 }

@@ -22,7 +22,7 @@ full-size MP4 (1080x1920, 30 fps, H.264) goes into the PC's media store, named l
 
 | Step | Tool | Notes |
 |---|---|---|
-| character | Blender | a `.blend` is appended, a `.glb` imported, or a build script runs (`-P script.py`) and its result is saved |
+| character | Blender | a `.blend` is appended, a `.glb` imported (without its custom `_NAME` vertex attributes: Blender 5.1's importer fails at random on two of different widths, as on a page-exported bear), or a build script runs (`-P script.py`) and its result is saved |
 | set | Blender (`pc/fluid_blender.py`, stage `scene`) | glossy maze walls with bevelled edges, the slab, a pebble ground, sky and sun, the camera; the character is scaled to `height`, put on its spot, animated, and its mesh is exported at every frame for the liquid to hit |
 | liquid | NVIDIA Warp (`pc/fluid_sim.py`) | MLS-MPM on the GPU: weakly compressible, viscous; the maze is an exact box distance field, the character a triangle mesh refitted every substep (winding-number inside test, so open meshes work) |
 | surface | splashsurf (`pysplashsurf`) | one smoothed triangle mesh per frame, made in two worker processes while the sim is still running |

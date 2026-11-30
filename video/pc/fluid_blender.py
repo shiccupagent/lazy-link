@@ -25,6 +25,9 @@ import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Vector
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # Blender's -P leaves the script's folder off the path
+from glb_plain import plain_copy  # noqa: E402
+
 STAGE = os.environ.get("FLUID_STAGE", "")
 WORK = os.environ.get("FLUID_WORK", ".")
 
@@ -277,6 +280,9 @@ def load_character(ch):
             objs.append(o)
     else:
         before = set(bpy.data.objects)
+        path, dropped = plain_copy(path)   # Blender 5.1.1 fails on custom attributes of mixed widths (glb_plain.py)
+        if dropped:
+            log(f"character: left out {dropped} custom vertex attribute(s) Blender cannot import ({os.path.basename(path)})")
         bpy.ops.import_scene.gltf(filepath=path)
         objs = [o for o in bpy.data.objects if o not in before]
         for o in objs:

@@ -13,6 +13,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "pc"))
 import fluid  # noqa: E402
 import fluid_emit  # noqa: E402
+import glb_plain  # noqa: E402
 
 EXAMPLE = json.loads((HERE / "examples" / "fluid-milk-maze.json").read_text())
 
@@ -428,6 +429,49 @@ class Power(unittest.TestCase):
         self.assertEqual(pw["cpu_estimate"]["load_of"], "the job's own processes")
         self.assertNotIn("gpu", pw)
 
+
+
+class CharacterFile(unittest.TestCase):
+    """Blender 5.1.1's glTF importer failed on a page-exported character with custom vertex attributes of mixed widths
+    (_CHARAO, 1 number; _SMOOTHNORMAL, 3); fluid_blender.py loads a copy without them (glb_plain.py)."""
+
+    @staticmethod
+    def glb(attrs):
+        import struct
+        doc = {"asset": {"version": "2.0"}, "buffers": [{"byteLength": 4}],
+               "accessors": [{"count": 1, "componentType": 5126, "type": t} for t in attrs.values()],
+               "meshes": [{"primitives": [{"attributes": {k: i for i, k in enumerate(attrs)}}]}]}
+        text = json.dumps(doc).encode()
+        text += b" " * (-len(text) % 4)
+        binary = b"\0\0\0\0"
+        return (struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(text) + 8 + len(binary))
+                + struct.pack("<I4s", len(text), b"JSON") + text + struct.pack("<I4s", len(binary), b"BIN\0") + binary)
+
+    def read(self, path):
+        import struct
+        data = Path(path).read_bytes()
+        magic, _, total = struct.unpack_from("<4sII", data, 0)
+        size, kind = struct.unpack_from("<I4s", data, 12)
+        self.assertEqual((magic, kind, total, size % 4), (b"glTF", b"JSON", len(data), 0))
+        bsize, bkind = struct.unpack_from("<I4s", data, 20 + size)
+        self.assertEqual((bkind, data[28 + size:28 + size + bsize]), (b"BIN\0", b"\0\0\0\0"))
+        return json.loads(data[20:20 + size])
+
+    def test_custom_attributes_are_left_out_of_a_copy(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "bear.glb"
+            src.write_bytes(self.glb({"POSITION": "VEC3", "_CHARAO": "SCALAR", "_SMOOTHNORMAL": "VEC3"}))
+            path, n = glb_plain.plain_copy(str(src))
+            self.assertEqual((Path(path).name, n), ("bear.plain.glb", 2))
+            self.assertEqual(self.read(path)["meshes"][0]["primitives"][0]["attributes"], {"POSITION": 0})
+            self.assertEqual(len(self.read(src)["meshes"][0]["primitives"][0]["attributes"]), 3)   # untouched
+
+    def test_a_plain_file_is_loaded_as_it_is(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "bear.glb"
+            src.write_bytes(self.glb({"POSITION": "VEC3", "NORMAL": "VEC3"}))
+            self.assertEqual(glb_plain.plain_copy(str(src)), (str(src), 0))
+            self.assertEqual(glb_plain.plain_copy(str(Path(td) / "bear.blend")), (str(Path(td) / "bear.blend"), 0))
 
 if __name__ == "__main__":
     unittest.main()
