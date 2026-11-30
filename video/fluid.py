@@ -33,10 +33,10 @@ The scene file (JSON; numbers in metres, seconds and degrees; video/examples/flu
                that starts under liquid ("pool" deep), and a letter marks a named open spot. Row 0 is the far side.
   "liquid"    a name from video/fluid.json "liquids" (milk, water, juice, chocolate, honey, slime, paint), or
                {"type": "milk", "colour": "#...", "viscosity": 0.01, ...} to change any of its numbers;
-               "browser": {"colour", "milky", "scattering", "attenuation", "env", "thickness", "visc", "stick", "tension"}
-               is the look a browser renderer uses ("colour" over the liquid's own: honey's is yellower, as that renderer
-               tints by depth; "thickness" and "visc" are how it flows there, "stick" how hard it clings to characters,
-               "tension" its cohesion: 0 for a fine pipe)
+               "browser": {"colour", "milky", "scattering", "attenuation", "env", "thickness", "visc", "stick", "tension",
+               "film"} is the look a browser renderer uses ("colour" over the liquid's own: honey's is yellower, as that
+               renderer tints by depth; "thickness" and "visc" are how it flows there, "stick" how hard it clings to
+               characters, "tension" its cohesion: 0 for a fine pipe; "film" the least colour a thin coat keeps)
   "emitters"  where liquid comes from, any number of:
                {"at": "S", "z": 0.05, "velocity": [0.9, 0, 0], "radius": 0.035, "start": 0, "end": 6}
                  a pipe: a disk (or "shape": "rect", "size": [w, h]) pouring at that speed; "at" is a spot letter

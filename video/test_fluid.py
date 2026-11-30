@@ -181,6 +181,8 @@ class BrowserScenes(unittest.TestCase):
         # stick 1 is a gold rope that domes over a head and coats the face. 2000 looked the same and ran no faster.
         b = fluid.resolve(tiny(liquid="honey"), HERE, "draft")[0]["liquid"]["browser"]
         self.assertEqual((b["thickness"], b["visc"], b["stick"]), (300, 0.1, 1))
+        # A thin coat keeps its amber (a 1-2 mm film read clear at attenuation 0.03, 2026-11-30).
+        self.assertEqual(b["film"], 0.9)
 
     def test_bad_village_keys_are_refused(self):
         bad = ({"characters": {"seed": 1}}, {"characters": [{"seed": 1}], "character": {"seed": 2}},
