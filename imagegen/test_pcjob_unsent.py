@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -17,6 +18,9 @@ from pathlib import Path
 from test_pcjob_release import load_pcjob
 
 
+# These run the sh half, which only a Linux/Mac PC runs; on Windows bash's file times differ, so the hour-old checks
+# fail there (2026-11-30, run on the Kiln by the test limiter).
+@unittest.skipIf(sys.platform == "win32", "the sh half of pcjob runs only on a Linux or Mac PC")
 class Unsent(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
