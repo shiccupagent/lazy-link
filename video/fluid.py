@@ -30,13 +30,16 @@ The scene file (JSON; numbers in metres, seconds and degrees; video/examples/flu
   "seconds", "fps" (30), "size" ([1080, 1920]), "quality" ("normal"), "seed"
   "mesh"      the liquid's surface (splashsurf), over video/fluid.json "mesh", in particle radii:
               {"smoothing_length": 2.0, "cube_size": 0.9, "iso": 0.6, "smoothing_iters": 20, "radius_of_spacing": 0.6,
-              "workers": 2}. A longer smoothing_length and more smoothing_iters smooth a grainy surface, a smaller
-              cube_size draws finer detail (slower); workers = frames meshed at once on the PC's processor (1-8).
+              "min_piece": 16, "workers": 2}. A longer smoothing_length and more smoothing_iters smooth a grainy
+              surface, a smaller cube_size draws finer detail (slower); min_piece leaves out every loose piece smaller
+              across than that (lone drops read as white specks; 0 keeps them); workers = frames meshed at once on the
+              PC's processor (1-8).
   "maze"      {"rows": [...], "cell": 0.12, "wall_height": 0.09, "bevel": 0.006, "colour": "#46b41e", "gloss": 0.85,
                "margin": 0.4, "spill": 0.1}. In rows, # is a wall block, . or space is open floor, ~ is open floor
                that starts under liquid ("pool" deep), and a letter marks a named open spot. Row 0 is the far side.
   "liquid"    a name from video/fluid.json "liquids" (milk, water, juice, chocolate, honey, slime, paint), or
-               {"type": "milk", "colour": "#...", "viscosity": 0.01, ...} to change any of its numbers;
+               {"type": "milk", "colour": "#...", "viscosity": 0.01, ...} to change any of its numbers ("glow": light
+               of its own in its colour, so shade does not turn it sky-blue; milk has 0.35);
                "browser": {"colour", "milky", "scattering", "attenuation", "env", "thickness", "visc", "stick", "tension",
                "film", "diffuse", "glow", "rough", "shine"} is the look a browser renderer uses ("colour" over the
                liquid's own: honey's is yellower, as that renderer tints by depth; "thickness" and "visc" are how it
@@ -113,7 +116,7 @@ DEFAULT_TIMEOUT = 3 * 3600
 LOCAL_MEMORY_GB = float(os.environ.get("FLUID_LOCAL_GB", "1.5"))
 WAIT_LIMIT = 3 * 3600
 SLAB_THICK = 0.05
-PC_FILES = ["fluid_run.py", "fluid_sim.py", "fluid_emit.py", "fluid_blender.py", "glb_plain.py"]
+PC_FILES = ["fluid_run.py", "fluid_sim.py", "fluid_emit.py", "fluid_pieces.py", "fluid_blender.py", "glb_plain.py"]
 
 PS1 = r"""$ErrorActionPreference = 'Continue'
 if (-not $env:BLENDER) { 'fluid: Blender is not installed on this PC'; exit 3 }
@@ -544,7 +547,7 @@ def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, fu
                        "substeps": nsub * frames, "dt_ms": round(dt * 1000, 4),
                        "disk_gb": round(frames * (cap * 6 / 1e9 + 0.03), 1),
                        "gpu_gb": gpu_gb(cap, cells),
-                       "minutes_rough": minutes_rough(cap, nsub * frames, frames, workers)}
+                       "minutes_rough": minutes_rough(cap, nsub * frames, frames, mesh["smoothing_length"])}
     return opt, files
 
 
@@ -554,17 +557,20 @@ def gpu_gb(particles, cells):
     return round((particles * 68 + cells * 28) * 1.15 / 1e9, 1)
 
 
-def minutes_rough(particles, substeps_total, frames, workers=2):
-    """Simulation plus surfaces on an RTX 3090 with a 13th-gen Core i5, scaled from a measured run (2026-11-29: 831,168
-    particles at most, 21,000 substeps and 300 frames took 182 s and 1,027 s, meshing 2 frames at once). Frames come
-    on top. More mesh workers are counted as up to 4 times faster (the processor was a fifth busy while it meshed;
-    not measured yet). A guide, not a promise."""
+def minutes_rough(particles, substeps_total, frames, smoothing_length=2.0):
+    """Simulation and surfaces on an RTX 3090 with a 13th-gen Core i5; the surfaces are made while the simulation runs,
+    so the slower of the two sets the time. Scaled from two measured runs. 2026-11-29: 831,168 particles at most,
+    21,000 substeps and 300 frames: 182 s of simulation, 1,027 s of surfaces (smoothing_length 2.0, 2 mesh workers).
+    2026-11-30: 2,685,517 particles at most, 48,018 substeps and 318 frames: 1,321 s, and the surfaces done 4,437 s
+    after the start (smoothing_length 2.6, 6 workers); this formula says 1,349 s and 4,577 s. Meshing time grew about
+    in step with smoothing_length on those two runs, and 6 workers were no faster per particle than 2, so workers are
+    not counted. Frames come on top. A guide, not a promise."""
     sim = particles * substeps_total * 182.4 / (831168 * 21000)
-    mesh = particles * frames * 1026.7 / (831168 * 300) * 2 / min(max(1, workers), 8)
-    return round((sim + mesh) / 60)
+    mesh = particles * frames * 1026.7 / (831168 * 300) * smoothing_length / 2.0
+    return round(max(sim, mesh) / 60)
 
 
-MESH_KEYS = ("radius_of_spacing", "smoothing_length", "cube_size", "iso", "smoothing_iters")
+MESH_KEYS = ("radius_of_spacing", "smoothing_length", "cube_size", "iso", "smoothing_iters", "min_piece")
 
 
 def mesh_settings(over):
@@ -581,8 +587,10 @@ def mesh_settings(over):
             continue
         if k not in MESH_KEYS:
             die(f'"mesh" has no "{k}"; it takes {", ".join(MESH_KEYS)} and workers')
-        if not isinstance(v, (int, float)) or isinstance(v, bool) or not v > 0 or not math.isfinite(v):
-            die(f'"mesh" "{k}" must be a number above 0 (got {v!r})')
+        zero_ok = k == "min_piece"   # min_piece 0 keeps every piece
+        if (not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v)
+                or not (v >= 0 if zero_ok else v > 0)):
+            die(f'"mesh" "{k}" must be a number {"of 0 or more" if zero_ok else "above 0"} (got {v!r})')
         mesh[k] = int(v) if k == "smoothing_iters" else float(v)
     return mesh, over.get("workers", 2)
 

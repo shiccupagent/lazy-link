@@ -13,6 +13,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "pc"))
 import fluid  # noqa: E402
 import fluid_emit  # noqa: E402
+import fluid_pieces  # noqa: E402
 import glb_plain  # noqa: E402
 
 EXAMPLE = json.loads((HERE / "examples" / "fluid-milk-maze.json").read_text())
@@ -385,8 +386,11 @@ class Guard(unittest.TestCase):
         self.assertEqual((opt2["mesh"]["smoothing_length"], opt2["mesh"]["smoothing_iters"]), (2.6, 40))
         self.assertEqual(opt2["mesh"]["cube_size"], fluid.SETTINGS["mesh"]["cube_size"])   # the rest unchanged
         self.assertEqual(opt2["mesh_workers"], 6)
-        self.assertLess(opt2["estimate"]["minutes_rough"], opt["estimate"]["minutes_rough"] + 1)
-        for bad in ({"smoothing": 2}, {"cube_size": 0}, {"iso": "high"}, {"workers": 20}, {"workers": 1.5}):
+        self.assertGreater(opt2["estimate"]["minutes_rough"], opt["estimate"]["minutes_rough"])   # smoother is slower
+        keep_all = dict(EXAMPLE, mesh={"min_piece": 0})
+        self.assertEqual(fluid.resolve(keep_all, HERE / "examples", "draft")[0]["mesh"]["min_piece"], 0)
+        for bad in ({"smoothing": 2}, {"cube_size": 0}, {"iso": "high"}, {"workers": 20}, {"workers": 1.5},
+                    {"min_piece": -1}):
             with self.assertRaises(SystemExit, msg=bad):
                 fluid.resolve(dict(EXAMPLE, mesh=bad), HERE / "examples", "draft")
 
@@ -472,6 +476,64 @@ class CharacterFile(unittest.TestCase):
             src.write_bytes(self.glb({"POSITION": "VEC3", "NORMAL": "VEC3"}))
             self.assertEqual(glb_plain.plain_copy(str(src)), (str(src), 0))
             self.assertEqual(glb_plain.plain_copy(str(Path(td) / "bear.blend")), (str(Path(td) / "bear.blend"), 0))
+
+
+class SmallPieces(unittest.TestCase):
+    """Lone drops read as white specks on a Warp clip (2026-11-30); fluid_pieces.py leaves small pieces out."""
+
+    @staticmethod
+    def blob(at, size, rings=6):
+        """A closed little sphere-ish mesh (an octahedron, subdivided by rings around z), size across."""
+        import numpy as np
+        v, f = [[0, 0, -1]], []
+        for i in range(1, rings):
+            z = -math.cos(math.pi * i / rings)
+            r = math.sin(math.pi * i / rings)
+            v += [[r * math.cos(2 * math.pi * k / 8), r * math.sin(2 * math.pi * k / 8), z] for k in range(8)]
+        v.append([0, 0, 1])
+        for k in range(8):
+            f.append([0, 1 + (k + 1) % 8, 1 + k])
+        for i in range(rings - 2):
+            a, b = 1 + 8 * i, 1 + 8 * (i + 1)
+            for k in range(8):
+                k2 = (k + 1) % 8
+                f += [[a + k, a + k2, b + k], [a + k2, b + k2, b + k]]
+        top, last = len(v) - 1, 1 + 8 * (rings - 2)
+        for k in range(8):
+            f.append([last + k, last + (k + 1) % 8, top])
+        return np.asarray(v, np.float32) * (size / 2) + np.asarray(at, np.float32), np.asarray(f, np.int32)
+
+    def mesh(self, blobs):
+        import numpy as np
+        vs, fs, n = [], [], 0
+        for at, size in blobs:
+            v, f = self.blob(at, size)
+            vs.append(v)
+            fs.append(f + n)
+            n += len(v)
+        return np.concatenate(vs), np.concatenate(fs)
+
+    def test_pieces_smaller_than_the_limit_go(self):
+        v, f = self.mesh([((0, 0, 0), 1.0), ((5, 0, 0), 0.1), ((0, 5, 0), 0.2), ((9, 9, 9), 2.0)])
+        sizes = fluid_pieces.piece_sizes(v, f)
+        self.assertEqual(len(sizes), 4)
+        self.assertGreater(sizes[0], sizes[1])
+        v2, f2, pieces, tris = fluid_pieces.drop_small_pieces(v, f, 0.5)
+        self.assertEqual(pieces, 2)
+        self.assertEqual(len(f2), len(f) - tris)
+        self.assertEqual(len(fluid_pieces.piece_sizes(v2, f2)), 2)
+        self.assertEqual(f2.max(), len(v2) - 1)                    # every index still points at a vertex
+        self.assertGreater(float(v2[:, 0].max()), 8)               # the big far blob stayed
+
+    def test_zero_keeps_everything_and_a_chain_is_one_piece(self):
+        import numpy as np
+        v, f = self.mesh([((0, 0, 0), 1.0), ((5, 0, 0), 0.1)])
+        self.assertEqual(fluid_pieces.drop_small_pieces(v, f, 0)[2:], (0, 0))
+        n = 5000
+        order = np.random.default_rng(3).permutation(n)            # one long strip, vertices numbered at random
+        strip = np.stack([order[:-2], order[1:-1], order[2:]], 1)
+        self.assertEqual(len(np.unique(fluid_pieces.piece_labels(strip, n))), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

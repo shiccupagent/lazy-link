@@ -23,6 +23,7 @@ import numpy as np
 import warp as wp
 
 from fluid_emit import block_points, capacity, layer_points, place, substeps
+from fluid_pieces import drop_small_pieces
 
 wp.config.quiet = True
 
@@ -416,8 +417,9 @@ def simulate(opt, colliders, frames_dir, log=print, device=None, on_frame=None):
 # ----- the surface -------------------------------------------------------------------------------------------------
 
 def mesh_frame(job):
-    """One frame's particles -> its surface (m_NNNN.npz: verts float32 (V,3), faces int32 (T,3)). job is
-    (particles .npy, output .npz, particle radius, settings); module-level so a process pool can call it."""
+    """One frame's particles -> its surface (m_NNNN.npz: verts float32 (V,3), faces int32 (T,3)), without the pieces
+    smaller across than settings "min_piece" particle radii (lone drops; fluid_pieces.py). job is (particles .npy,
+    output .npz, particle radius, settings); module-level so a process pool can call it."""
     src, dst, radius, s = job
     import pysplashsurf
     p = np.ascontiguousarray(np.load(src), dtype=np.float32)   # splashsurf misreads arrays that are not C-contiguous
@@ -431,10 +433,12 @@ def mesh_frame(job):
             mesh_smoothing_weights=True, mesh_smoothing_iters=s["smoothing_iters"], subdomain_grid=True)
         verts = np.asarray(mwd.mesh.vertices, np.float32)
         faces = np.asarray(mwd.mesh.triangles).astype(np.int32)
+    verts, faces, pieces, dropped = drop_small_pieces(verts, faces, s.get("min_piece", 0) * radius)
     np.savez(dst, verts=verts, faces=faces)
     if s.get("drop_particles"):
         os.remove(src)
-    return {"frame": dst, "tris": int(len(faces)), "seconds": round(time.time() - t, 2)}
+    return {"frame": dst, "tris": int(len(faces)), "seconds": round(time.time() - t, 2), "pieces_dropped": pieces,
+            "tris_dropped": dropped}
 
 
 class Mesher:
@@ -465,8 +469,10 @@ class Mesher:
         tris = [o["tris"] for o in out]
         st = {"frames": len(out), "wall_s": round(time.time() - self.t0, 1),
               "tris_mean": int(np.mean(tris)) if tris else 0, "tris_max": max(tris or [0]),
-              "per_frame_s": round(float(np.mean([o["seconds"] for o in out])), 2) if out else 0}
-        log(f"mesh: {len(out)} surfaces, {st['tris_mean']:,} triangles on average, {st['per_frame_s']} s each")
+              "per_frame_s": round(float(np.mean([o["seconds"] for o in out])), 2) if out else 0,
+              "pieces_dropped_mean": int(np.mean([o.get("pieces_dropped", 0) for o in out])) if out else 0}
+        log(f"mesh: {len(out)} surfaces, {st['tris_mean']:,} triangles on average, {st['per_frame_s']} s each, "
+            f"{st['pieces_dropped_mean']:,} small pieces left out of each")
         return st
 
 

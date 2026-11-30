@@ -36,12 +36,13 @@
     "gpu_gb_max": 21
   },
   "mesh": {
-    "_doc": "splashsurf settings, in multiples of the particle radius (radius_of_spacing x the particle spacing).",
+    "_doc": "splashsurf settings, in multiples of the particle radius (radius_of_spacing x the particle spacing). min_piece: loose pieces of the surface smaller across than this are left out of the picture (lone drops read as white specks; 16 cleared them on a milk maze, 2026-11-30; 0 keeps all).",
     "radius_of_spacing": 0.6,
     "smoothing_length": 2.0,
     "cube_size": 0.9,
     "iso": 0.6,
     "smoothing_iters": 20,
+    "min_piece": 16,
     "drop_particles": true
   },
   "liquids": {
@@ -62,6 +63,7 @@
         0.6
       ],
       "subsurface_scale": 0.004,
+      "glow": 0.35,
       "browser": {
         "milky": 1,
         "scattering": 0.9,

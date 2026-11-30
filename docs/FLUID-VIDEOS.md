@@ -109,6 +109,20 @@ or whose `minutes_rough` (simulation and surfaces on an RTX 3090, scaled from a 
   with it. `--check` prints the step count before anything is sent.
 - The character's collision mesh is every mesh in it (hair curves are not); `no_collide` drops parts by name.
 
+## The look: specks and shade
+
+Each particle that flies off alone becomes its own little round blob in the surface, so spray reads as white sugar
+and drops resting on a character's hat as beads (2026-11-30). `"min_piece"` (video/fluid.json "mesh", in particle
+radii, 16 by default) leaves every piece of a frame's surface that is smaller across than that out of the picture;
+the liquid itself keeps those particles. On a 3 s milk maze with 2.4 million particles, a frame had 2,900 to 5,100
+loose pieces, most of them 4-6 radii across (single particles); 16 left out 2,800 to 4,900 of them (8-15% of the
+triangles) in under a second a frame and cleared the hat, while the splash itself kept its shape. Faster streaks
+of a few drops stay, longer than 16 radii. 0 keeps every piece.
+
+In shade, EEVEE lights milk mostly with the blue sky, so it came out bluish grey. Milk's `"glow": 0.35` (a little
+light of its own, in its colour) brings it back to milk white and hides the grain of thin layers; more subsurface
+scattering made no difference.
+
 ## Timings
 
 Measured on an RTX 3090 (24 GB) with an i5-13600K, Blender 5.1.2: a 10 s clip at 30 fps, 1080x1920, `--quality normal
@@ -124,13 +138,21 @@ from its load (`power.json`).
 | encode | 0.05 | 0.0 | 0.0 |
 | **all** | **28** | **40.9** (average 89 W, peak 253 W) | **16.3** |
 
-The surfaces step is the slow one: splashsurf runs on the processor while the graphics card waits, and with its 2
-worker processes only about a fifth of a 20-thread chip is busy. A scene's `"mesh"` key changes that per scene
-(2026-11-30): `"workers"` (1-8 frames meshed at once; more than 2 not yet timed), and any splashsurf setting from
-video/fluid.json "mesh" in particle radii. This run's milk read grainy, like snow: a longer `"smoothing_length"`
+The surfaces step is the slow one: splashsurf runs on the processor while the graphics card waits. A scene's
+`"mesh"` key changes it per scene (2026-11-30): `"workers"` (1-8 frames meshed at once), and any splashsurf setting
+from video/fluid.json "mesh" in particle radii. This run's milk read grainy, like snow: a longer `"smoothing_length"`
 (2.0 now) and more `"smoothing_iters"` (20) smooth it, a bigger `"cube_size"` (0.9) is faster and coarser. Example:
 `"mesh": {"smoothing_length": 2.6, "smoothing_iters": 40, "workers": 6}`. Fewer particles (`draft`) also shortens it.
 Cycles was not timed on this scene.
+
+A bigger run with that example (2026-11-30): a browser maze scene scaled to a quarter of its size, `normal`, EEVEE,
+10.6 s (318 frames), 2.4 million particles, 151 substeps a frame. 84 minutes in all: simulation 22, then 52 more
+waiting for the surfaces (56 s a frame each, 2.1 million triangles, 6 at once: no faster per particle than 2
+workers), frames 10 (1.9 s each). Graphics card 133 Wh, processor about 52 Wh. A browser renderer
+(see "Keys for a browser renderer" above) filmed the same scene with 400,000 particles in 81 s for
+3.5 Wh, and looked better at phone size: for short vertical clips, use that. This pipeline is for when a
+real surface, real reflections and Blender's lights matter more than the time. `--check`'s `minutes_rough` now
+counts that run (it said 42 minutes for it before; it says 76 now).
 
 ## Licences
 

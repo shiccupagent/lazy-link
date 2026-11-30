@@ -87,6 +87,9 @@ def mat_liquid(liq):
     if liq.get("coat", 0) > 0:
         setin(p, "Coat Weight", liq["coat"])
         setin(p, "Coat Roughness", 0.03)
+    if liq.get("glow", 0) > 0:   # a little light of its own in the liquid's colour, so shade can't turn it sky-blue
+        setin(p, "Emission Color", linear(liq["colour"]))
+        setin(p, "Emission Strength", liq["glow"])
     if liq.get("absorption", 0) > 0:   # coloured see-through liquids (honey, juice): colour grows with thickness
         nt = m.node_tree
         vol = nt.nodes.new("ShaderNodeVolumeAbsorption")
