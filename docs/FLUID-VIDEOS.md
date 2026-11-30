@@ -125,8 +125,11 @@ from its load (`power.json`).
 | **all** | **28** | **40.9** (average 89 W, peak 253 W) | **16.3** |
 
 The surfaces step is the slow one: splashsurf runs on the processor while the graphics card waits, and with its 2
-worker processes (`"mesh_workers": 2` in video/fluid.py) only about a fifth of a 20-thread chip is busy. More workers
-(not yet tried), fewer particles (`draft`) or a bigger `"mesh": {"cube_size"}` in video/fluid.json would shorten it.
+worker processes only about a fifth of a 20-thread chip is busy. A scene's `"mesh"` key changes that per scene
+(2026-11-30): `"workers"` (1-8 frames meshed at once; more than 2 not yet timed), and any splashsurf setting from
+video/fluid.json "mesh" in particle radii. This run's milk read grainy, like snow: a longer `"smoothing_length"`
+(2.0 now) and more `"smoothing_iters"` (20) smooth it, a bigger `"cube_size"` (0.9) is faster and coarser. Example:
+`"mesh": {"smoothing_length": 2.6, "smoothing_iters": 40, "workers": 6}`. Fewer particles (`draft`) also shortens it.
 Cycles was not timed on this scene.
 
 ## Licences

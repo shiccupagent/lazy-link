@@ -375,6 +375,20 @@ class Guard(unittest.TestCase):
         self.assertIn("belong on the PC", r.stderr)
         self.assertNotIn("never stopped", r.stdout)
 
+    def test_a_scene_can_smooth_the_surface_and_mesh_on_more_cores(self):
+        opt, _ = fluid.resolve(EXAMPLE, HERE / "examples", "draft")
+        self.assertEqual(opt["mesh"], fluid.SETTINGS["mesh"])
+        self.assertEqual(opt["mesh_workers"], 2)
+        smooth = dict(EXAMPLE, mesh={"smoothing_length": 2.6, "smoothing_iters": 40, "workers": 6})
+        opt2, _ = fluid.resolve(smooth, HERE / "examples", "draft")
+        self.assertEqual((opt2["mesh"]["smoothing_length"], opt2["mesh"]["smoothing_iters"]), (2.6, 40))
+        self.assertEqual(opt2["mesh"]["cube_size"], fluid.SETTINGS["mesh"]["cube_size"])   # the rest unchanged
+        self.assertEqual(opt2["mesh_workers"], 6)
+        self.assertLess(opt2["estimate"]["minutes_rough"], opt["estimate"]["minutes_rough"] + 1)
+        for bad in ({"smoothing": 2}, {"cube_size": 0}, {"iso": "high"}, {"workers": 20}, {"workers": 1.5}):
+            with self.assertRaises(SystemExit, msg=bad):
+                fluid.resolve(dict(EXAMPLE, mesh=bad), HERE / "examples", "draft")
+
     def test_refusals_before_sending(self):
         opt, _ = fluid.resolve(huge_pool(), HERE, "normal")
         self.assertIn("graphics memory", fluid.refusal(opt, 3 * 3600))

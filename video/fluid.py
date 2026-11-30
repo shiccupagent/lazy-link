@@ -28,6 +28,10 @@ frame's particles into a surface; Cycles renders it with OptiX and the denoiser;
 The scene file (JSON; numbers in metres, seconds and degrees; video/examples/fluid-milk-maze.json is a full one):
   "name"      the clip's name
   "seconds", "fps" (30), "size" ([1080, 1920]), "quality" ("normal"), "seed"
+  "mesh"      the liquid's surface (splashsurf), over video/fluid.json "mesh", in particle radii:
+              {"smoothing_length": 2.0, "cube_size": 0.9, "iso": 0.6, "smoothing_iters": 20, "radius_of_spacing": 0.6,
+              "workers": 2}. A longer smoothing_length and more smoothing_iters smooth a grainy surface, a smaller
+              cube_size draws finer detail (slower); workers = frames meshed at once on the PC's processor (1-8).
   "maze"      {"rows": [...], "cell": 0.12, "wall_height": 0.09, "bevel": 0.006, "colour": "#46b41e", "gloss": 0.85,
                "margin": 0.4, "spill": 0.1}. In rows, # is a wall block, . or space is open floor, ~ is open floor
                that starts under liquid ("pool" deep), and a letter marks a named open spot. Row 0 is the far side.
@@ -512,6 +516,7 @@ def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, fu
     origin = [dom_lo[0] - pad * dx, dom_lo[1] - pad * dx, -pad * dx]
     shape = [int(math.ceil((dom_hi[i] - dom_lo[i]) / dx)) + 2 * pad + 1 for i in range(3)]
     margin = mz["margin"]
+    mesh, workers = mesh_settings(scene.get("mesh"))
     opt = {
         "name": name or scene.get("name", "fluid"), "quality": q, "fps": fps, "frames": frames, "seconds": secs,
         "size": size, "seed": scene.get("seed", 1), "layout": bool(layout), "fetch_full": bool(full),
@@ -527,7 +532,7 @@ def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, fu
         "ground": dict({"show": True}, **scene.get("ground", {})),
         "render": {"samples": scene.get("samples", Q["samples"]), "percent": Q["percent"],
                    "engine": engine or scene.get("engine", "cycles"), "eevee_samples": Q.get("eevee_samples", 64)},
-        "mesh": SETTINGS["mesh"], "mesh_workers": 2,
+        "mesh": mesh, "mesh_workers": workers,
     }
     if layout:
         opt["render"] = dict(opt["render"], samples=16, percent=50)
@@ -537,7 +542,8 @@ def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, fu
     opt["estimate"] = {"particles_max": cap, "grid_cells": cells, "substeps_per_frame": nsub,
                        "substeps": nsub * frames, "dt_ms": round(dt * 1000, 4),
                        "disk_gb": round(frames * (cap * 6 / 1e9 + 0.03), 1),
-                       "gpu_gb": gpu_gb(cap, cells), "minutes_rough": minutes_rough(cap, nsub * frames, frames)}
+                       "gpu_gb": gpu_gb(cap, cells),
+                       "minutes_rough": minutes_rough(cap, nsub * frames, frames, workers)}
     return opt, files
 
 
@@ -547,12 +553,37 @@ def gpu_gb(particles, cells):
     return round((particles * 68 + cells * 28) * 1.15 / 1e9, 1)
 
 
-def minutes_rough(particles, substeps_total, frames):
+def minutes_rough(particles, substeps_total, frames, workers=2):
     """Simulation plus surfaces on an RTX 3090 with a 13th-gen Core i5, scaled from a measured run (2026-11-29: 831,168
-    particles at most, 21,000 substeps and 300 frames took 182 s and 1,027 s). Frames come on top. A guide, not a promise."""
+    particles at most, 21,000 substeps and 300 frames took 182 s and 1,027 s, meshing 2 frames at once). Frames come
+    on top. More mesh workers are counted as up to 4 times faster (the processor was a fifth busy while it meshed;
+    not measured yet). A guide, not a promise."""
     sim = particles * substeps_total * 182.4 / (831168 * 21000)
-    mesh = particles * frames * 1026.7 / (831168 * 300)
+    mesh = particles * frames * 1026.7 / (831168 * 300) * 2 / min(max(1, workers), 8)
     return round((sim + mesh) / 60)
+
+
+MESH_KEYS = ("radius_of_spacing", "smoothing_length", "cube_size", "iso", "smoothing_iters")
+
+
+def mesh_settings(over):
+    """The scene's "mesh" over fluid.json's: (splashsurf settings, how many frames are meshed at once)."""
+    mesh = dict(SETTINGS["mesh"])
+    if over is None:
+        return mesh, 2
+    if not isinstance(over, dict):
+        die('"mesh" is a set of splashsurf settings, e.g. {"smoothing_length": 2.5, "workers": 4}')
+    for k, v in over.items():
+        if k == "workers":
+            if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= 8:
+                die(f'"mesh" "workers" is how many frames are meshed at once, 1 to 8 (got {v!r})')
+            continue
+        if k not in MESH_KEYS:
+            die(f'"mesh" has no "{k}"; it takes {", ".join(MESH_KEYS)} and workers')
+        if not isinstance(v, (int, float)) or isinstance(v, bool) or not v > 0 or not math.isfinite(v):
+            die(f'"mesh" "{k}" must be a number above 0 (got {v!r})')
+        mesh[k] = int(v) if k == "smoothing_iters" else float(v)
+    return mesh, over.get("workers", 2)
 
 
 def refusal(opt, timeout):
