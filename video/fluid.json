@@ -128,7 +128,9 @@
         "milky": 0,
         "scattering": 0.3,
         "attenuation": 0.03,
-        "thickness": 20
+        "thickness": 300,
+        "visc": 0.1,
+        "stick": 1
       }
     },
     "slime": {

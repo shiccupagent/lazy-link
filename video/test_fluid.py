@@ -174,7 +174,13 @@ class BrowserScenes(unittest.TestCase):
         self.assertEqual(honey["browser"]["colour"], "#f5c758")
         self.assertNotEqual(honey["colour"], honey["browser"]["colour"])
         mine = fluid.resolve(tiny(liquid={"type": "honey", "browser": {"colour": "#ffd070"}}), HERE, "draft")[0]["liquid"]
-        self.assertEqual((mine["browser"]["colour"], mine["browser"]["thickness"]), ("#ffd070", 20))
+        self.assertEqual((mine["browser"]["colour"], mine["browser"]["thickness"]), ("#ffd070", 300))
+
+    def test_honey_flows_thick_and_clings_in_a_browser(self):
+        # On the fine browser surface (2026-11-30), thickness 20 fell as a thin clear thread; 300 with a 0.1 blend and
+        # stick 1 is a gold rope that domes over a head and coats the face. 2000 looked the same and ran no faster.
+        b = fluid.resolve(tiny(liquid="honey"), HERE, "draft")[0]["liquid"]["browser"]
+        self.assertEqual((b["thickness"], b["visc"], b["stick"]), (300, 0.1, 1))
 
     def test_bad_village_keys_are_refused(self):
         bad = ({"characters": {"seed": 1}}, {"characters": [{"seed": 1}], "character": {"seed": 2}},
