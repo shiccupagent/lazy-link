@@ -214,6 +214,7 @@ light.add(light.target);
 ./voice/clone.py            # after you record: your recording and the AI copy, side by side
 ./voice/speak.py LINES.json --out DIR   # many lines in your copied voices, each sentence checked by Whisper
 ./voice/describe.py LINES.json --out DIR   # or: voices made from a description, no recording (Ming-3.0-TTS)
+./voice/describe.py LINES.json --check-only DIR   # Whisper checks existing takes, redoes only the misses
 ```
 Double-click **Record voices** on the PC, put on your headset and read the lines (about 20 minutes, one line at a
 time, Space to record). The page records the plain microphone (no noise filters, which the copy would learn too)

@@ -52,7 +52,9 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   `"video": "media:<name>"` is the full MP4 in the PC's media store (`--full` also fetches it). `--layout` = three stills
   without liquid to check the camera first. Scene format: the script's docstring; example video/examples/fluid-milk-maze.json;
   notes and timings docs/FLUID-VIDEOS.md. Look at the sheet before using a clip. `--check`/`--plan` only count (cheap
-  here at any size); scenes too big for the card or slower than `--timeout` are refused before sending.
+  here at any size); scenes too big for the card or slower than `--timeout` are refused before sending. `--plan` also
+  carries keys only a browser renderer plays (several characters, Swishi looks, props, solids that open, focus); fluid.py
+  refuses to send those to the PC (docs/FLUID-VIDEOS.md, "Keys for a browser renderer").
 - `./voice/install.py [--script FILE]`: the walk-up voice recorder on a Windows PC ("Record voices" desktop icon).
   `./voice/clone.py --setup` once, then `./voice/clone.py [--only ID,...]`: AI copies of the recorded voices (Chatterbox, offline
   on the PC; Whisper checks every take, misread ones never become the reference, and the lines with the least vocal fry go first).
@@ -62,8 +64,10 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   `./voice/lipsync.py --setup` once, then `./voice/lipsync.py VOICE.wav... --out DIR [--text T...]`: mouth shapes for a
   talking character (Rhubarb Lip Sync on the PC; `<name>.json` mouthCues A-H/X; words from --text or `<name>.txt` beside
   the recording make them land right). Windows PC only. Shape table in the script's docstring.
-  `./voice/describe.py LINES.json --out DIR`: lines in voices made from a written description (Ming-3.0-TTS 0.5B, MIT; voice/ming.json),
+  `./voice/describe.py LINES.json --out DIR [--rounds 4]`: lines in voices made from a written description (Ming-3.0-TTS 0.5B, MIT; voice/ming.json),
   the default for game voice lines; installs itself on the PC on first use; about 11 s per line on a 3090. Write numbers as words.
+  Whisper checks each line like speak.py; misses are said again with a new seed (report.json per line; exit 1 if any still fail).
+  `./voice/describe.py LINES.json --check-only DIR [--rounds 4]`: check existing DIR/<id>.wav files, redo only the misses.
 - `python3 tools/model_watch.py --out DIR`: the week's trending new open models on Hugging Face per category (pictures, cutouts, audio, voice, 3D, video, depth) that
   are not ours, not copies, and not barred from commercial use; settings and ruled-out licences in tools/model_watch.json. Candidates for a side-by-side test, not picks.
   Voice recordings are personal: never commit, upload or paste them; they stay in voice/recordings and voice/refs.
