@@ -73,6 +73,14 @@ class Rounds(unittest.TestCase):
         self.assertEqual(describe.next_round({}), 1)
         self.assertEqual(describe.next_round({"a": {"round": 2}, "b": {"round": 0}}), 3)
 
+    def test_a_report_from_before_the_check_has_no_rounds(self):
+        old = {"a": {"id": "a", "text": "One.", "voice": "v", "seconds": 1.2, "audio_s": 0.8}}
+        self.assertEqual(describe.next_round(old), 1)
+        lines = [{"id": "a", "text": "One.", "voice": "v"}]
+        rep = describe.build_report(lines, [{"key": "a", "round": 0, "score": 1.0, "said": "One.", "exact": True}],
+                                    {"rounds": []}, 4, True, 1, old)
+        self.assertEqual((rep["lines"][0]["round"], rep["passed"]), (0, 1))
+
 
 class Report(unittest.TestCase):
     lines = [{"id": "a", "text": "One.", "voice": "v"}, {"id": "b", "text": "Two.", "voice": "v"}]

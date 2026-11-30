@@ -101,7 +101,7 @@ def make_jobs(lines, lex, respell="auto"):
 
 def next_round(prev):
     """Redo rounds after the highest round in an old report (their seeds are new); 1 when there is none."""
-    return 1 + max([r["round"] for r in prev.values()] + [0])
+    return 1 + max([r.get("round", 0) for r in prev.values()] + [0])   # a report from before the check has no rounds
 
 
 def build_report(lines, best_rows, timing, rounds, check_only, first, prev=None):
@@ -121,7 +121,7 @@ def build_report(lines, best_rows, timing, rounds, check_only, first, prev=None)
         if ln["id"] in secs:
             row.update(seconds=secs[ln["id"]], audio_s=audio[ln["id"]])
         if check_only and not row["redone"] and prev and ln["id"] in prev:
-            row["round"] = prev[ln["id"]]["round"]   # kept from the old report: it passed then and now
+            row["round"] = prev[ln["id"]].get("round", 0)   # kept from the old report: it passed then and now
         rows.append(row)
     failed = [r["id"] for r in rows if not r["pass"]]
     return {"rounds": rounds, "first_round": first, "load_s": timing.get("load_s"),
