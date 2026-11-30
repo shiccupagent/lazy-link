@@ -57,6 +57,9 @@ The scene file (JSON; numbers in metres, seconds and degrees; video/examples/flu
                or "build": {"script": "make_bear.py", "files": ["rig.py"], "args": ["--shots", "none"]} in place of
                "file": a Blender script that makes the character on the PC (run with -P, then saved). Paths are
                relative to the scene file. "motion" is a name from fluid.json "motions" or {"loop": s, "keys": [...]}.
+               A key's "arms" (browser renderer only) aims the arms: {"R": [out, forward, up]} for a straight
+               arm or {"R": [[upper arm], [forearm]]}, in the character's own frame, z up; the same numbers on
+               "L" and "R" are mirror images; an arm a key leaves out hangs at rest. "wave" is one.
                Appending keeps meshes, hair curves, armatures and empties; lights, cameras and names in "exclude"
                stay behind. The liquid hits every mesh except names in "no_collide".
   "characters" a list of characters like "character" (a crowd on the rooftops); browser renderer only past the first
@@ -205,11 +208,42 @@ def liquid_of(scene):
 
 
 def motion_of(m):
-    if m is None or isinstance(m, dict):
-        return m
-    if m not in SETTINGS["motions"]:
-        die(f"motion {m!r} is not one of {sorted(k for k in SETTINGS['motions'] if not k.startswith('_'))}")
-    return SETTINGS["motions"][m]
+    """A motion name or {"loop", "keys"} -> the motion, with every key's "arms" written as
+    {"L"|"R": [[out, forward, up], [out, forward, up]]} (upper arm, forearm)."""
+    if m is None:
+        return None
+    if not isinstance(m, dict):
+        if m not in SETTINGS["motions"]:
+            die(f"motion {m!r} is not one of {sorted(k for k in SETTINGS['motions'] if not k.startswith('_'))}")
+        m = SETTINGS["motions"][m]
+    m = json.loads(json.dumps(m))
+    for k in m.get("keys", []):
+        if "arms" in k:
+            k["arms"] = arms_of(k["arms"], k.get("t"))
+    return m
+
+
+def arms_of(arms, t):
+    """A motion key's "arms": {"L"|"R": [out, forward, up] (a straight arm) or [[upper arm], [forearm]]}."""
+    def vec(v):
+        if (isinstance(v, (list, tuple)) and len(v) == 3 and all(isinstance(x, (int, float)) for x in v)
+                and any(v)):
+            return [float(x) for x in v]
+        return None
+    if not isinstance(arms, dict) or not arms or set(arms) - {"L", "R"}:
+        die(f"motion key at t={t}: \"arms\" is {{\"L\": ..., \"R\": ...}} (either or both)")
+    out = {}
+    for s, v in arms.items():
+        one = vec(v)
+        pair = [vec(x) for x in v] if isinstance(v, (list, tuple)) and len(v) == 2 else None
+        if one:
+            out[s] = [one, list(one)]
+        elif pair and all(pair):
+            out[s] = pair
+        else:
+            die(f"motion key at t={t}: arm {s} is [out, forward, up] or [[upper arm], [forearm]], "
+                "each three numbers, not all zero")
+    return out
 
 
 def resolve(scene, base, quality=None, seconds=None, layout=False, name=None, full=False, engine=None):
@@ -444,13 +478,16 @@ def refusal(opt, timeout):
     timeout), or None. --check prints it; a real run stops on it before anything is sent."""
     e, most = opt["estimate"], SETTINGS["solver"].get("gpu_gb_max", 21)
     c = opt.get("character")
+    moves = [k for ch in (opt.get("characters") or ([c] if c else []))
+             for k in ((ch or {}).get("motion") or {}).get("keys", [])]
     browser = [why for why, on in (
         ("it has several characters", len(opt.get("characters") or []) > 1),
+        ("a motion moves the arms", any("arms" in k for k in moves)),
         ("it has props", bool(opt.get("props"))),
         ("a solid opens part way", any("open" in s for s in opt.get("solids", [])))) if on]
     if browser:
-        return (f"{' and '.join(browser)}, which only a browser renderer plays; the PC job takes one character, "
-                "solids that stay put and no props")
+        return (f"{' and '.join(browser)}, which only a browser renderer plays; the PC job takes one character "
+                "without arm keys, solids that stay put and no props")
     if c and "look" in c and not (c.get("file") or c.get("build")):
         return ("the character is a Swishi \"look\", which only a browser renderer builds; for the PC export it as a "
                 ".glb from that renderer and give the character a \"file\"")

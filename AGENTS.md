@@ -53,7 +53,7 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   without liquid to check the camera first. Scene format: the script's docstring; example video/examples/fluid-milk-maze.json;
   notes and timings docs/FLUID-VIDEOS.md. Look at the sheet before using a clip. `--check`/`--plan` only count (cheap
   here at any size); scenes too big for the card or slower than `--timeout` are refused before sending. `--plan` also
-  carries keys only a browser renderer plays (several characters, Swishi looks, props, solids that open, focus); fluid.py
+  carries keys only a browser renderer plays (several characters, Swishi looks, props, solids that open, focus, arm keys); fluid.py
   refuses to send those to the PC (docs/FLUID-VIDEOS.md, "Keys for a browser renderer").
 - `./voice/install.py [--script FILE]`: the walk-up voice recorder on a Windows PC ("Record voices" desktop icon).
   `./voice/clone.py --setup` once, then `./voice/clone.py [--only ID,...]`: AI copies of the recorded voices (Chatterbox, offline

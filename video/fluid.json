@@ -152,7 +152,7 @@
     }
   },
   "motions": {
-    "_doc": "Motion presets a scene names with \"motion\": \"<name>\". root = whole-body offsets at the feet (loc in m, rot in degrees); bones = Rigify-style bone names, rotations in degrees in each bone's own axes. Bones a rig lacks are skipped with a warning.",
+    "_doc": "Motion presets a scene names with \"motion\": \"<name>\". root = whole-body offsets at the feet (loc in m, rot in degrees); bones = Rigify-style bone names, rotations in degrees in each bone's own axes. Bones a rig lacks are skipped with a warning. arms (browser renderer only) = {\"L\"|\"R\": [out, forward, up] or [[upper arm], [forearm]]}, directions in the character's own frame, z up; an arm a key leaves out hangs at rest.",
     "breathe": {
       "loop": 3.0,
       "keys": [
@@ -388,6 +388,63 @@
               0,
               0,
               0
+            ]
+          }
+        }
+      ]
+    },
+    "wave": {
+      "_doc": "browser renderer only: the right arm up beside the head, its forearm swinging 25 degrees each way about a little out from upright, every 1.2 s",
+      "loop": 1.2,
+      "keys": [
+        {
+          "t": 0.0,
+          "arms": {
+            "R": [
+              [
+                0.6,
+                0.1,
+                0.8
+              ],
+              [
+                0.57,
+                0.1,
+                0.82
+              ]
+            ]
+          }
+        },
+        {
+          "t": 0.6,
+          "arms": {
+            "R": [
+              [
+                0.6,
+                0.1,
+                0.8
+              ],
+              [
+                -0.26,
+                0.1,
+                0.97
+              ]
+            ]
+          }
+        },
+        {
+          "t": 1.2,
+          "arms": {
+            "R": [
+              [
+                0.6,
+                0.1,
+                0.8
+              ],
+              [
+                0.57,
+                0.1,
+                0.82
+              ]
             ]
           }
         }

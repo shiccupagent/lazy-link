@@ -177,6 +177,25 @@ class BrowserScenes(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(SystemExit):
                 fluid.resolve(tiny(**extra), HERE, "draft")
 
+    def test_arm_keys_aim_the_arms_and_stay_off_the_pc(self):
+        can = {"loop": 0, "keys": [{"t": 0, "arms": {"R": [0, 1, -0.4]}}]}
+        sc = tiny(characters=[{"seed": 1, "at": "C", "motion": can}, {"seed": 2, "at": "S", "motion": "wave"}])
+        opt, _ = fluid.resolve(sc, HERE, "draft")
+        pip, roof = opt["characters"]
+        self.assertEqual(pip["motion"]["keys"][0]["arms"], {"R": [[0.0, 1.0, -0.4], [0.0, 1.0, -0.4]]})  # straight arm
+        swing = [k["arms"]["R"][1][0] for k in roof["motion"]["keys"]]
+        self.assertEqual((roof["motion"]["loop"], swing), (1.2, [0.57, -0.26, 0.57]))                 # out, in, out
+        self.assertNotIn("arms", fluid.SETTINGS["motions"]["breathe"]["keys"][0])
+        self.assertIn("arms", fluid.refusal(opt, 3 * 3600))
+        one, _ = fluid.resolve(tiny(character={"seed": 1, "motion": can}), HERE, "draft")
+        self.assertIn("moves the arms", fluid.refusal(one, 3 * 3600))                                 # one character too
+
+    def test_bad_arm_keys_are_refused(self):
+        for arms in ({"X": [0, 1, 0]}, {}, {"R": [0, 0, 0]}, {"R": [1, 2]}, {"R": [[0, 1, 0], [0, "up", 0]]}, [0, 1, 0]):
+            with self.subTest(arms=arms), self.assertRaises(SystemExit):
+                fluid.resolve(tiny(character={"seed": 1, "motion": {"loop": 1, "keys": [{"t": 0, "arms": arms}]}}),
+                              HERE, "draft")
+
 
 class Inflows(unittest.TestCase):
     def test_layers_fill_the_mouth_and_capacity_covers_the_run(self):
