@@ -279,6 +279,15 @@ Hibernating the PC overnight, or playing a game on it? `./mac/pcjob quiet 09:15`
 with exit code 75 ("try later") without touching the network, so not even a quick check wakes the PC.
 `./mac/pcjob quiet` shows the hold, `./mac/pcjob quiet off` lifts it early.
 
+Jobs already waiting on the PC still start during a quiet hold. To stop those too, while you use the PC yourself,
+`./mac/pcjob pause 21:00` tells the PC's job runner to start nothing until then (one quick message to the PC, so set it
+before `quiet`, or use `./mac/pcjob quiet 21:00 --pause` for both). A job that is already running finishes.
+
+On a Windows or Linux PC with an NVIDIA card, the runner also checks the card's free memory before each job. If other
+programs (a game, your own AI model) hold more than about 8 GB, the job waits and is looked at again each minute, so
+the two never fill the card together. `./mac/pcjob list` says why a job waits. A job that needs less can say so:
+`pcjob run DIR --vram-gb 6` (or `--vram-gb 0` for one that does not use the card).
+
 ## Free up the PC's job folder (optional)
 Every job leaves its folder on the PC. `./mac/pcjob prune` lists the finished ones over a week old whose results the
 Mac has already fetched, with their size; `./mac/pcjob prune --yes` removes them (`--older-than 3d` to go further back).

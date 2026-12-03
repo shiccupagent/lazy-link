@@ -92,6 +92,12 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   Never echo, print or pass a secret on a command line; accepting a gated model's terms is the user's step.
 - `./mac/pcjob quiet HH:MM | off`: leave the PC alone until then (an overnight hibernate: any ssh can wake it). `run` waits;
   every other PC command exits 75 without touching the network. Respect a hold someone else set; ask before `quiet off`.
+  Jobs already queued on the PC still start during it; `quiet HH:MM --pause` also pauses the PC's runners (one ssh first).
+- `./mac/pcjob pause HH:MM | off`: someone is using the PC: its runners start no job until then (jobs still go there and
+  wait; a running job goes on). Before any GPU job the main runner also checks the card's free memory: a job needs
+  `--vram-gb G` free (`pcjob run`; 0 = no GPU), else the whole card less 8 GB, and waits (looked at each minute) while
+  other programs hold more (2026-12-02: an art job beside the owner's 19 GB model blacked out their screen).
+  `pcjob list` and `wait` say why a job waits (`holding since HH:MM: ...`).
 - Cheap electricity: `--cheap` on `pcjob run`, or `LAZY_CHEAP=1` before any command, holds the job until
   config.json `cheap_hours` (`"cheap_only": true` = every job). Use it for big batches that aren't urgent.
 
@@ -100,7 +106,8 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   never work around it. A job that woke the PC puts it back to sleep by itself.
 - Batch: one job with many asks, not many jobs. On Windows the runner keeps ComfyUI up between jobs (`warm.json`,
   pc/runner.ps1), so a job right after another skips the ~20 s start, and on the same model the ~5 s load too;
-  a first job, or one after Blender/voice/10 idle minutes, still pays 15-55 s. Test: `pc/test-runner-warm.ps1` on the PC.
+  a first job, or one after Blender/voice/10 idle minutes, still pays 15-55 s. Test: `pc/test-runner-warm.ps1` on the PC
+  (holds: `pc/test-runner-hold.ps1` there, `imagegen/test_pcjob_hold.py` here).
 - Long jobs: run them in the background and wait for them to finish; don't poll in a tight loop.
 - Look at every image you make before you use it (models drift toward famous characters and logos).
   Listen to, or at least measure, sounds before you ship them (new sounds often come out harsh): `imagegen/audio_check.py` measures them.

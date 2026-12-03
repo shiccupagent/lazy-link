@@ -97,7 +97,10 @@ def warm_spec():
     return {"name": "comfy", "version": c["version"], "exe": c["venv"] + "/Scripts/python.exe", "cwd": c["dir"],
             "args": [a.replace("{port}", str(c["port"])).replace("{scratch}", scratch) for a in c["server_args"]],
             "mkdirs": [scratch + d for d in ("/out", "/temp", "/user")], "url": f"http://127.0.0.1:{c['port']}",
-            "health": "/system_stats", "idle_s": c["warm_idle_s"], "max_age_s": c["warm_max_age_s"]}
+            "health": "/system_stats", "idle_s": c["warm_idle_s"], "max_age_s": c["warm_max_age_s"],
+            # ComfyUI's own call to let go of its models: the runner's graphics memory check uses it before judging
+            # the card full, so a busy card costs a model reload (~5 s), not a server restart
+            "free": {"path": "/free", "body": {"unload_models": True, "free_memory": True}}}
 
 
 def send(files, ps1, want, name, out, timeout, sh=None, warm=False, secrets=()):

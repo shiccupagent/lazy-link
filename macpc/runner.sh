@@ -167,6 +167,28 @@ run_job() {  # dir
     log "end $id $end exit=${ST_EXIT:-none} ${ST_SECONDS}s"
 }
 
+# ---- holds (see pc/runner.ps1 "Holds") ----
+# The oldest queued job waits, and runner.hold says why, while pause-until (epoch seconds, `pcjob pause HH:MM`)
+# is still to come. A running job is never stopped.
+HOLD_TEXT=""; HOLD_SINCE=""
+pause_hold() {  # -> why, or nothing
+    local t
+    t=$(head -n 1 "$ROOT/pause-until" 2>/dev/null | tr -cd '0-9')
+    if [ -n "$t" ] && [ "$(date +%s)" -lt "$t" ]; then
+        echo "paused until $(date -r "$t" "+%Y-%m-%d %H:%M") (pcjob pause; pcjob pause off lifts it)"
+    fi
+}
+set_hold() {  # why ('' = none): runner.hold = "<since> <why>" while the queue waits; logged when the reason changes
+    [ "$1" = "$HOLD_TEXT" ] && return 0
+    if [ -n "$1" ]; then
+        [ -n "$HOLD_TEXT" ] || HOLD_SINCE=$(now)
+        printf '%s %s\n' "$HOLD_SINCE" "$1" > "$ROOT/runner.hold"; log "holding: $1"
+    else
+        rm -f "$ROOT/runner.hold"; log "hold over"
+    fi
+    HOLD_TEXT=$1
+}
+
 # The oldest folder that has 'ready' and no status.json yet, or nothing.
 next_job() {
     local r d m best="" bestm=""
@@ -197,6 +219,7 @@ main() {
     trap 'stop_awake; [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK"' EXIT
     trap 'exit 0' TERM INT HUP
     log "runner up (pid $$)"
+    rm -f "$ROOT/runner.hold"   # a hold left by the runner before this one
 
     # A job left 'running' by a crash or reboot is marked failed, never silently rerun.
     local d sf
@@ -222,7 +245,8 @@ main() {
         fi
         skip_cancelled
         next=$(next_job)
-        if [ -z "$next" ]; then sleep 2; continue; fi
+        set_hold "$(pause_hold)"
+        if [ -z "$next" ] || [ -n "$HOLD_TEXT" ]; then sleep 2; continue; fi
         run_job "$next" || log "runner error on $(basename "$next")"
     done
 }

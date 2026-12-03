@@ -10,7 +10,9 @@ $env:FFMPEG and $env:BLENDER point at those tools when the PC has them. The PC's
 the Mac sleeping never kills a job.
 
   pcjob pair PC_ADDRESS [--os windows|linux|mac]   first time: check the PC's fingerprint, write ~/.ssh/config + config.json
-  pcjob run DIR [--name N] [--timeout S] [--wait] [--fetch DEST] [--cheap] [--lane test]   send a job (wakes the PC)
+  pcjob run DIR [--name N] [--timeout S] [--wait] [--fetch DEST] [--cheap] [--lane test] [--vram-gb G]
+                                 send a job (wakes the PC). The main runner starts it only when the graphics card has
+                                 G GB free (0 = the job does not use it; default: the card less 8 GB)
                                  (--lane test: a short CPU/browser job, at most 15 min, run beside the GPU job by the
                                  PC's test lane runner instead of waiting behind it; Windows PC)
   pcjob lane [test]              is that lane free? exit 0 free, 1 busy, 2 down or PC not answering, 75 quiet hold
@@ -23,8 +25,11 @@ the Mac sleeping never kills a job.
                                  from before fetches were marked (2026-11-11) as fetched; never a cancelled or running job
   pcjob put FILE                 copy a big input onto the PC once (prints media:<name>)
   pcjob ping | info | wake | sleep | push-runner   (sleep refuses while someone is using the PC)
-  pcjob quiet [HH:MM | YYYY-MM-DDTHH:MM | off]   leave the PC alone until then (an overnight hibernate): run waits,
-                                 every other command that would reach the PC refuses with exit 75
+  pcjob quiet [HH:MM | YYYY-MM-DDTHH:MM | off] [--pause]   leave the PC alone until then (an overnight hibernate):
+                                 run waits, every other command that would reach the PC refuses with exit 75.
+                                 Jobs already queued there still start; --pause also pauses the PC's runners (one ssh)
+  pcjob pause [HH:MM | YYYY-MM-DDTHH:MM | off]   the PC's runners start no job until then (someone is using the PC);
+                                 jobs still go there and wait; a running job goes on. `pcjob list` shows every hold
 
 Every remote step is a named operation below with two strings: the PowerShell one (Windows)
 and the sh one (Linux and Mac). pc_os in config.json picks which one runs.
@@ -234,10 +239,11 @@ def op_status(job_id):
             f"elseif ($seen) {{ Start-Sleep -Milliseconds 100 }} else {{ break }} }}; "
             f"if ($null -ne $r) {{ $r }} elseif ($seen) {{ throw \"status.json of {job_id} would not read for 2 s\" }} "
             f"elseif (Test-Path '{ROOT}/jobs/{job_id}/cancel') {{ '{{\"state\":\"cancelling\"}}' }} "
-            f"elseif (Test-Path '{ROOT}/jobs/{job_id}/ready') {{ '{{\"state\":\"queued\"}}' }} else {{ '{{\"state\":\"missing\"}}' }}",
+            f"elseif (Test-Path '{ROOT}/jobs/{job_id}/ready') {{ " + ps_held(d) + " } "
+            f"else {{ '{{\"state\":\"missing\"}}' }}",
             "d=" + q(d) + '; if [ -f "$d/status.json" ]; then cat "$d/status.json"; '
             'elif [ -f "$d/cancel" ]; then echo \'{"state":"cancelling"}\'; '
-            'elif [ -f "$d/ready" ]; then echo \'{"state":"queued"}\'; else echo \'{"state":"missing"}\'; fi')
+            'elif [ -f "$d/ready" ]; then ' + sh_held() + '; else echo \'{"state":"missing"}\'; fi')
 
 
 def op_mkdir_job(job_id):
@@ -245,8 +251,9 @@ def op_mkdir_job(job_id):
             "mkdir -p " + q(ROOT + "/jobs/" + job_id))
 
 
-def op_mark_ready(job_id, timeout_s, lane=""):
-    js = json.dumps({"timeout_s": timeout_s, **({"lane": lane} if lane else {})})
+def op_mark_ready(job_id, timeout_s, lane="", vram_gb=None):
+    js = json.dumps({"timeout_s": timeout_s, **({"lane": lane} if lane else {}),
+                     **({"vram_gb": vram_gb} if vram_gb is not None else {})})
     d = ROOT + "/jobs/" + job_id
     # the lane file goes before 'ready': the runners pick a job by its lane the moment 'ready' appears
     return ((f"Set-Content '{ROOT}/jobs/{job_id}/lane' '{lane}'; " if lane else "") +
@@ -271,6 +278,39 @@ def op_lane_state(lane):
 PS_LANE = ("$lf = Join-Path $_.FullName 'lane'; "
            "$ln = if (Test-Path $lf) { ([string](Get-Content $lf -TotalCount 1)).Trim() } else { '' }; ")
 SH_LANE = 'ln=; [ -f "$d/lane" ] && ln=$(head -n 1 "$d/lane"); '
+
+
+def ps_held(d):
+    """PowerShell: a queued job's status JSON, with "held" = its runner's hold ("<since> <why>") while there is one."""
+    return (f"$lf='{d}/lane'; $ln = if (Test-Path $lf) {{ ([string](Get-Content $lf -TotalCount 1)).Trim() }} else {{ '' }}; "
+            f"$hf = if ($ln) {{ '{ROOT}/runner-' + $ln + '.hold' }} else {{ '{ROOT}/runner.hold' }}; "
+            "$h = if (Test-Path $hf) { [string](Get-Content $hf -TotalCount 1) } else { '' }; "
+            "if ($h) { @{ state = 'queued'; held = $h } | ConvertTo-Json -Compress } else { '{\"state\":\"queued\"}' }")
+
+
+def sh_held():
+    """sh: the same for a Linux or Mac PC (one runner, so one runner.hold)."""
+    return ("h=$(head -n 1 " + q(ROOT + "/runner.hold") + r""" 2>/dev/null | sed 's/\\/\\\\/g; s/"/\\"/g'); """
+            r"""if [ -n "$h" ]; then printf '{"state":"queued","held":"%s"}\n' "$h"; else echo '{"state":"queued"}'; fi""")
+
+
+def op_holds():
+    """'<runner>\t<since> <why>' per runner that holds its queue (runner, runner-test ...), and 'pause\t<epoch>' while
+    a `pcjob pause` is set (passed or not: the runners ignore a passed one)."""
+    return (f"Get-ChildItem '{ROOT}' -Filter 'runner*.hold' -ErrorAction SilentlyContinue | ForEach-Object {{ "
+            "\"$($_.BaseName)`t$([string](Get-Content $_.FullName -TotalCount 1))\" }; "
+            f"if (Test-Path '{ROOT}/pause-until') {{ \"pause`t$([string](Get-Content '{ROOT}/pause-until' -TotalCount 1))\" }}",
+            "for f in " + q(ROOT) + "/runner*.hold; do [ -f \"$f\" ] && printf '%s\\t%s\\n' \"$(basename \"$f\" .hold)\" "
+            "\"$(head -n 1 \"$f\")\"; done; [ -f " + q(ROOT + "/pause-until") + " ] && printf 'pause\\t%s\\n' "
+            "\"$(head -n 1 " + q(ROOT + "/pause-until") + ")\"; true")
+
+
+def op_pause(epoch):
+    """Write (epoch seconds) or remove (None) the PC's pause-until, which every runner reads before it starts a job."""
+    f = ROOT + "/pause-until"
+    if epoch is None:
+        return (f"Remove-Item -Force -ErrorAction SilentlyContinue '{f}'; 'lifted'", "rm -f " + q(f) + "; echo lifted")
+    return (f"Set-Content '{f}' '{int(epoch)}'; 'set'", "printf '%s\\n' " + q(str(int(epoch))) + " > " + q(f) + " && echo set")
 
 
 def op_list_jobs(lane=""):
@@ -504,6 +544,25 @@ def cmd_lane(a):
     st = lane_state(a.lane)
     print(lane_line(a.lane, st))
     sys.exit({"free": 0, "busy": 1}.get(st[0], 2))
+
+
+def holds():
+    """{runner name: "since HH:MM: why"} for each PC runner that holds its queue (pc/runner.ps1 "Holds"); one ssh."""
+    out = {}
+    for line in on_pc(op_holds, check=False).splitlines():
+        name, _, text = line.partition("\t")
+        if name.startswith("runner") and text.strip():
+            since, _, why = text.strip().partition(" ")
+            m = re.search(r"T(\d\d:\d\d)", since)
+            out[name] = f"holding since {m.group(1)}: {why}" if m else f"holding: {text.strip()}"
+    return out
+
+
+def held_text(st):
+    """A queued job's runner hold from its status ("<since> <why>"), as 'held since HH:MM: why', or ''."""
+    since, _, why = (st.get("held") or "").partition(" ")
+    m = re.search(r"T(\d\d:\d\d)", since)
+    return f"held since {m.group(1)}: {why}" if m and why else ""
 
 
 def runner_alive():
@@ -802,6 +861,8 @@ def cmd_run(a):
             sys.exit(f"pcjob: a {lane} lane job runs at most {LANES[lane]} s, not {a.timeout}")
     elif a.timeout is None:
         a.timeout = 3600
+    if getattr(a, "vram_gb", None) is not None and not 0 <= a.vram_gb <= 1024:
+        sys.exit(f"pcjob: --vram-gb takes 0 (no graphics card) up to the card's size, not {a.vram_gb}")
     t = quiet_until()
     if t:
         print(f"pcjob: holding until {t:%H:%M} (pcjob quiet), then sending", flush=True)
@@ -831,7 +892,7 @@ def cmd_run(a):
         on_pc(op_mkdir_job, job_id)
         print(f"sending {job_id} ({size / 1e6:.1f} MB)")
         scp(str(tar), f"{HOST}:{ROOT}/jobs/{job_id}/in.tar")
-    on_pc(op_mark_ready, job_id, a.timeout, lane)
+    on_pc(op_mark_ready, job_id, a.timeout, lane, getattr(a, "vram_gb", None))
     note_sent(job_id, src, a)
     print(job_id)
     if a.wait or a.fetch:
@@ -904,6 +965,8 @@ def cmd_wait(a):
         label = st["state"]
         if label == "queued":
             label = f"queued, {patient(queue_ahead, a.id, getattr(a, 'lane', None))} job(s) ahead on the PC"
+            if held_text(st):
+                label += f"; {held_text(st)}"
         if label != last:
             print(f"{a.id}: {label}", flush=True)
             if st["state"] == "running" and (last is None or last.startswith("queued")):
@@ -950,14 +1013,17 @@ def cmd_status(a):
 
 def cmd_list(a):
     """The main runner's jobs and 'runner: up|DOWN' (other tools read these lines: keep their shape), then one
-    '<lane> lane: free|busy|down' line per lane. --lane L lists that lane's jobs instead."""
+    '<lane> lane: free|busy|down' line per lane. A runner that holds its queue (pause, graphics card full) adds
+    '; holding since HH:MM: why' to its line. --lane L lists that lane's jobs instead."""
     lane = getattr(a, "lane", None) or ""
     print(on_pc(op_list_jobs, lane))
     ok, age = runner_alive()
-    print(f"runner: {'up' if ok else 'DOWN'} (heartbeat {age}s ago)")
+    held = holds()
+    hold = f"; {held['runner']}" if "runner" in held else ""
+    print(f"runner: {'up' if ok else 'DOWN'} (heartbeat {age}s ago{hold})")
     if OS_NAME == "windows":
         for ln in LANES:
-            print(lane_line(ln, lane_state(ln)))
+            print(lane_line(ln, lane_state(ln)) + (f"; {held[f'runner-{ln}']}" if f"runner-{ln}" in held else ""))
 
 
 def cmd_log(a):
@@ -1124,25 +1190,59 @@ def cmd_info(a):
     print(on_pc(op_info))
 
 
+def parse_until(cmd, s):
+    """HH:MM (the next one) or YYYY-MM-DDTHH:MM, as a local time still to come."""
+    now = datetime.now()
+    try:
+        if "T" in s:
+            t = datetime.fromisoformat(s)
+        else:
+            h, m = (int(x) for x in s.split(":"))
+            t = now.replace(hour=h, minute=m, second=0, microsecond=0)
+            if t <= now:
+                t += timedelta(days=1)
+    except ValueError:
+        sys.exit(f"pcjob: {cmd} takes HH:MM, YYYY-MM-DDTHH:MM or off, not {s!r}")
+    if t <= now:
+        sys.exit(f"pcjob: {t:%Y-%m-%d %H:%M} has already passed")
+    return t
+
+
+def cmd_pause(a):
+    """The PC's runners start no job until then (pc/runner.ps1 "Holds"): for a PC someone is using. Jobs still go to
+    the PC and wait there; a job that is running goes on. Unlike quiet, this reaches the PC (one ssh), so it refuses
+    during a quiet hold: pause first, then quiet (or quiet --pause)."""
+    if a.until == "off":
+        on_pc(op_pause, None)
+        print("pause lifted: the PC's runners start jobs again")
+        return
+    if a.until:
+        t = parse_until("pause", a.until)
+        on_pc(op_pause, t.timestamp())
+        print(f"the PC's runners start no job until {t:%Y-%m-%d %H:%M} (running jobs go on; pcjob pause off lifts it)")
+        return
+    held = holds()
+    print("\n".join(f"{k}: {v}" for k, v in held.items()) or "no runner is holding its queue")
+
+
 def cmd_quiet(a):
+    pause = getattr(a, "pause", False)
     if a.until == "off":
         QUIET.unlink(missing_ok=True)
         print("quiet hold lifted")
+        if pause:
+            on_pc(op_pause, None)
+            print("pause lifted: the PC's runners start jobs again")
         return
     if a.until:
-        now = datetime.now()
-        try:
-            if "T" in a.until:
-                t = datetime.fromisoformat(a.until)
-            else:
-                h, m = (int(x) for x in a.until.split(":"))
-                t = now.replace(hour=h, minute=m, second=0, microsecond=0)
-                if t <= now:
-                    t += timedelta(days=1)
-        except ValueError:
-            sys.exit(f"pcjob: quiet takes HH:MM, YYYY-MM-DDTHH:MM or off, not {a.until!r}")
-        if t <= now:
-            sys.exit(f"pcjob: {t:%Y-%m-%d %H:%M} has already passed")
+        t = parse_until("quiet", a.until)
+        if pause:   # before the hold, which refuses every ssh, this one included
+            try:
+                on_pc(op_pause, t.timestamp(), timeout=30)
+                print(f"the PC's runners start no job until {t:%H:%M}")
+            except SystemExit as err:   # the hold still goes on: it is the part that keeps chats off the PC
+                print(f"pcjob: could not pause the PC's runners ({err.code}); jobs queued there may still start",
+                      file=sys.stderr)
         QUIET.write_text(t.isoformat(timespec="minutes") + "\n")
     t = quiet_until()
     print(f"PC left alone until {t:%Y-%m-%d %H:%M}: run waits, other PC commands refuse (exit 75)" if t else "no quiet hold")
@@ -1207,6 +1307,8 @@ def main():
     r.add_argument("--cheap", action="store_true", help="wait for the cheap-electricity hours in config.json first")
     r.add_argument("--lane", choices=sorted(LANES), help="test: a short CPU/browser job (at most 15 min) that runs beside "
                    "the GPU job instead of behind it (Windows PC)")
+    r.add_argument("--vram-gb", type=float, default=None, help="GB of graphics memory the job needs free before the main "
+                   "runner starts it (0 = it does not use the card; default: the card less 8 GB)")
     for n in ("status", "log", "cancel", "rm"):
         sub.add_parser(n).add_argument("id")
     w = sub.add_parser("wait"); w.add_argument("id"); w.add_argument("--max", type=int, default=7200, help="seconds of running")
@@ -1218,7 +1320,11 @@ def main():
     pu.add_argument("--yes", action="store_true")
     se = sub.add_parser("secret", help="put/drop/has a secret for one job; the value comes from the environment variable NAME")
     se.add_argument("action", choices=["put", "drop", "has"]); se.add_argument("name")
-    sub.add_parser("quiet").add_argument("until", nargs="?", help="HH:MM (next one), YYYY-MM-DDTHH:MM, or off")
+    qu = sub.add_parser("quiet"); qu.add_argument("until", nargs="?", help="HH:MM (next one), YYYY-MM-DDTHH:MM, or off")
+    qu.add_argument("--pause", action="store_true", help="also pause the PC's runners until then (one ssh, before the "
+                    "hold); with off, lift that pause too")
+    sub.add_parser("pause", help="the PC's runners start no job until then; jobs wait there").add_argument(
+        "until", nargs="?", help="HH:MM (next one), YYYY-MM-DDTHH:MM, or off; nothing: show the holds")
     for n in ("ping", "info", "wake", "push-runner", "cheap"):
         sub.add_parser(n)
     sub.add_parser("list").add_argument("--lane", choices=sorted(LANES), help="list that lane's jobs instead")
@@ -1257,7 +1363,7 @@ def main():
     else:
         {"run": cmd_run, "status": cmd_status, "list": cmd_list, "log": cmd_log, "wait": cmd_wait,
          "fetch": cmd_fetch, "cancel": cmd_cancel, "rm": cmd_rm, "prune": cmd_prune, "sleep": cmd_sleep, "put": cmd_put, "push-runner": cmd_push_runner,
-         "pair": cmd_pair, "info": cmd_info, "quiet": cmd_quiet, "lane": cmd_lane, "secret": cmd_secret}[a.cmd](a)
+         "pair": cmd_pair, "info": cmd_info, "quiet": cmd_quiet, "pause": cmd_pause, "lane": cmd_lane, "secret": cmd_secret}[a.cmd](a)
 
 
 if __name__ == "__main__":

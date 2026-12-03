@@ -29,7 +29,15 @@ the runner owns, in its own kill-on-close job object, so it outlives the job and
 The job gets env LAZY_WARM = started | reused, LAZY_WARM_URL, LAZY_WARM_PID, LAZY_WARM_LOG (+ LAZY_WARM_LOG.err).
 Same warm.json as the server that is up, and it answers: reused. It is stopped before any job without warm.json
 or with a different one (Blender, voice, setup ... get the whole GPU), when a job does not end 'done', after
-idle_s with no job, after max_age_s, and with the runner (its job object closes).
+idle_s with no job, after max_age_s, and with the runner (its job object closes). Optional "free": {"path", "body"}
+is a POST that makes it let go of its models without stopping (the memory check below uses it).
+
+Holds: the oldest queued job waits, and `pcjob list` says why (runner<-lane>.hold), while
+  - C:\lazylink\pause-until holds a time still to come (`pcjob pause HH:MM`; both runners), or
+  - (main runner only) the graphics card lacks the free memory the job needs: job.json "vram_gb" (0 = no GPU use),
+    else the whole card less 8 GB. Checked again each minute. Windows does not say how much of the card each
+    process holds, so a warm server of ours is freed (or stopped) before the card is judged full.
+A running job is never stopped by a hold.
 #>
 param([ValidatePattern('^[a-z]{0,12}$')][string]$Lane = '')
 $ErrorActionPreference = 'Stop'
@@ -242,6 +250,113 @@ function Watch-Warm {
     if ($w.idle_s -gt 0 -and ($now - $w.last).TotalSeconds -gt $w.idle_s) { Stop-Warm "idle $($w.idle_s) s"; return }
     if ($w.max_age_s -gt 0 -and ($now - $w.started).TotalSeconds -gt $w.max_age_s) { Stop-Warm "older than $($w.max_age_s) s" }
 }
+# ---- holds ----
+# 2026-12-02 ~19:10: the owner was using the Kiln while a llama-server in their own session held about 19 GB of the
+# 3090's 24 GB. This runner then started an art job that wanted about 23.5 GB; the card sat at 100% with 23.6 of
+# 24.5 GB in use until the owner's screen went black. Now a GPU job starts only when the card has room for it.
+$GpuOthersMaxGb = 8    # a job that does not say its "vram_gb" needs the whole card less this much free
+$WarmSlackGb = 1.5     # what a warm server may still hold with its models let go (CUDA context, allocator cache)
+$Smi = @((Join-Path $env:WINDIR 'System32\nvidia-smi.exe'), 'C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe') |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+$PauseFile = Join-Path $Root 'pause-until'
+$HoldFile = Join-Path $Root "runner$Suffix.hold"
+$script:HoldText = $null; $script:GpuWhy = $null; $script:GpuFor = $null; $script:GpuNext = [datetime]::MinValue
+$script:SmiWarned = $false
+$Inv = [Globalization.CultureInfo]::InvariantCulture
+
+# The end of a `pcjob pause` (epoch seconds, so every runner reads it the same) in this PC's local time, or $null:
+# a passed or unreadable one is none.
+function Get-PausedUntil {
+    if (-not (Test-Path $PauseFile)) { return $null }
+    try { $t = [DateTimeOffset]::FromUnixTimeSeconds([long]([string](Get-Content $PauseFile -TotalCount 1)).Trim()) } catch { return $null }
+    if ($t.UtcDateTime -gt [datetime]::UtcNow) { return $t.LocalDateTime }
+    return $null
+}
+# Card 0's total and used memory in GB (nvidia-smi counts MiB), or $null when it gives no usable answer.
+function Get-GpuMemory {
+    if (-not $Smi) { return $null }
+    $ErrorActionPreference = 'Continue'
+    $lines = @(& $Smi '--query-gpu=memory.total,memory.used' '--format=csv,noheader,nounits' 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $lines.Count -lt 1) { return $null }
+    $p = ([string]$lines[0]).Split(',')
+    $total = 0.0; $used = 0.0
+    $f = [Globalization.NumberStyles]::Float
+    if ($p.Count -lt 2 -or -not [double]::TryParse($p[0].Trim(), $f, $Inv, [ref]$total) -or
+        -not [double]::TryParse($p[1].Trim(), $f, $Inv, [ref]$used) -or $total -le 0) { return $null }
+    return @{ total = $total / 1024; used = $used / 1024 }
+}
+# job.json "vram_gb": the GB of graphics memory the job needs free (0 = it does not use the card), or $null: not said.
+function Get-JobVram($dir) {
+    try { $v = (Get-Content (Join-Path $dir 'job.json') -Raw | ConvertFrom-Json).vram_gb } catch { return $null }
+    if ($null -eq $v) { return $null }
+    try { return [math]::Max(0.0, [double]$v) } catch { return $null }
+}
+# Make our warm server let go of its models (warm.json "free"), or stop it when it has no such call or the call fails.
+function Clear-WarmMemory {
+    $w = $script:Warm
+    if (-not $w) { return }
+    $f = $null
+    try { $f = ($w.spec | ConvertFrom-Json).free } catch {}
+    if (-not $f -or -not $f.path) { Stop-Warm 'the memory check measures the card without it'; Start-Sleep 2; return }
+    try {
+        $ProgressPreference = 'SilentlyContinue'
+        $body = if ($f.body) { $f.body | ConvertTo-Json -Compress -Depth 5 } else { '{}' }
+        Invoke-WebRequest ($w.url + $f.path) -Method Post -Body $body -ContentType 'application/json' -UseBasicParsing -TimeoutSec 5 | Out-Null
+        Start-Sleep 3   # ComfyUI lets go between queue items: within a second or two when nothing is queued
+        Write-Log "warm $($w.name) let go of its models for the memory check"
+    } catch { Stop-Warm "it could not let go of its models: $_"; Start-Sleep 2 }
+}
+# Why the job in $dir must wait for the graphics card, or $null when it may start.
+function Get-GpuHold($dir) {
+    $want = Get-JobVram $dir
+    if ($want -eq 0) { return $null }
+    $m = Get-GpuMemory
+    if (-not $m) {
+        if (-not $script:SmiWarned) { Write-Log 'nvidia-smi gave no memory numbers: jobs start without the graphics memory check'; $script:SmiWarned = $true }
+        return $null
+    }
+    $need = if ($null -ne $want) { [math]::Min($want, $m.total) } else { $m.total - $GpuOthersMaxGb }
+    $slack = 0.0
+    if ($m.total - $m.used -lt $need -and $script:Warm) {
+        Clear-WarmMemory
+        $m = Get-GpuMemory
+        if ($m -and $script:Warm -and $m.total - $m.used + $WarmSlackGb -lt $need) {
+            Stop-Warm 'the card is still too full with its models let go'; Start-Sleep 2; $m = Get-GpuMemory
+        }
+        if (-not $m) { return $null }
+        if ($script:Warm) { $slack = $WarmSlackGb }
+    }
+    $free = $m.total - $m.used + $slack
+    if ($free -ge $need) { return $null }
+    return ('the graphics card has {0:N1} GB free ({1:N1} of {2:N1} GB in use by other programs); the job needs {3:N1} GB' -f
+            $free, ($m.used - $slack), $m.total, $need)
+}
+# Why the queue must wait ($next: the oldest queued job folder, or $null), or $null. The card is looked at once a minute.
+function Get-Hold($next) {
+    $p = Get-PausedUntil
+    if ($p) { return "paused until $($p.ToString('yyyy-MM-dd HH:mm')) (pcjob pause; pcjob pause off lifts it)" }
+    if (-not $next -or $Lane) { return $null }   # lane jobs are short CPU and browser jobs: no memory check
+    if ($script:GpuFor -eq $next.Name -and (Get-Date) -lt $script:GpuNext) { return $script:GpuWhy }
+    $script:GpuFor = $next.Name
+    $script:GpuWhy = Get-GpuHold $next.FullName
+    $script:GpuNext = if ($script:GpuWhy) { (Get-Date).AddSeconds(60) } else { [datetime]::MinValue }
+    return $script:GpuWhy
+}
+# runner<-lane>.hold = "<since> <why>" while the queue waits; gone otherwise. Logged when the reason changes.
+function Set-Hold($why) {
+    if ($why -eq $script:HoldText) { return }
+    $was = $script:HoldText
+    $script:HoldText = $why
+    if ($why) {
+        if (-not $was) { $script:HoldSince = Get-Date -Format o }
+        Set-Content $HoldFile "$($script:HoldSince) $why"
+        Write-Log "holding: $why"
+    } else {
+        Remove-Item $HoldFile -Force -ErrorAction SilentlyContinue
+        Write-Log 'hold over'
+    }
+}
+
 function Invoke-Job($dir) {
     $id = Split-Path $dir -Leaf
     $timeout = 3600
@@ -306,6 +421,7 @@ catch {
     Write-Log "another runner holds runner.lock; pid $PID exits"; Start-Sleep 30; exit 0
 }
 Write-Log "runner up (pid $PID; $script:Prio)"
+Remove-Item $HoldFile -Force -ErrorAction SilentlyContinue   # a hold left by the runner before this one
 # A job left 'running' by a crash or reboot is marked failed, never silently rerun. Each runner sweeps only its own
 # lane: a lane runner keeps running its job while the main runner restarts.
 Get-ChildItem $Jobs -Directory | ForEach-Object {
@@ -330,7 +446,10 @@ while ($true) {
                        (Get-Lane $_.FullName) -eq $Lane } |
         Sort-Object CreationTime | Select-Object -First 1
     try { Watch-Warm } catch { Write-Log "warm check failed: $_"; try { Stop-Warm 'its check failed' } catch {} }
-    if (-not $next) { Start-Sleep 2; continue }
+    $why = $null
+    try { $why = Get-Hold $next } catch { Write-Log "hold check failed: $_" }   # a broken check never blocks the queue
+    Set-Hold $why
+    if (-not $next -or $why) { Start-Sleep 2; continue }
     try { Invoke-Job $next.FullName }
     catch {
         Write-Log "runner error on $($next.Name): $_"

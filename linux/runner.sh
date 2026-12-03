@@ -164,6 +164,49 @@ run_job() {  # dir
     log "end $id $end exit=${ST_EXIT:-none} ${ST_SECONDS}s"
 }
 
+# ---- holds (see pc/runner.ps1 "Holds") ----
+# The oldest queued job waits, and runner.hold says why, while pause-until (epoch seconds, `pcjob pause HH:MM`)
+# is still to come, or the graphics
+# card lacks room for it. A running job is never stopped.
+HOLD_TEXT=""; HOLD_SINCE=""
+pause_hold() {  # -> why, or nothing
+    local t
+    t=$(head -n 1 "$ROOT/pause-until" 2>/dev/null | tr -cd '0-9')
+    if [ -n "$t" ] && [ "$(date +%s)" -lt "$t" ]; then
+        echo "paused until $(date -d "@$t" "+%Y-%m-%d %H:%M") (pcjob pause; pcjob pause off lifts it)"
+    fi
+}
+set_hold() {  # why ('' = none): runner.hold = "<since> <why>" while the queue waits; logged when the reason changes
+    [ "$1" = "$HOLD_TEXT" ] && return 0
+    if [ -n "$1" ]; then
+        [ -n "$HOLD_TEXT" ] || HOLD_SINCE=$(date -Is)
+        printf '%s %s\n' "$HOLD_SINCE" "$1" > "$ROOT/runner.hold"; log "holding: $1"
+    else
+        rm -f "$ROOT/runner.hold"; log "hold over"
+    fi
+    HOLD_TEXT=$1
+}
+# The graphics card's room for the job in $1 (job.json "vram_gb": GB it needs free, 0 = no GPU use; not said = the
+# whole card less 8 GB), from nvidia-smi: sets GPU_WHY (why it must wait, or empty). Looked at once a minute per job;
+# called directly, never in $(...), so the minute is remembered. This runner keeps no warm server, so between
+# jobs everything on the card belongs to other programs.
+GPU_FOR=""; GPU_WHY=""; GPU_NEXT=0
+gpu_hold() {
+    local want mem
+    if [ "$GPU_FOR" = "$1" ] && [ "$(date +%s)" -lt "$GPU_NEXT" ]; then return 0; fi
+    GPU_FOR=$1; GPU_WHY=""; GPU_NEXT=0
+    command -v nvidia-smi >/dev/null 2>&1 || return 0
+    want=$(sed -n 's/.*"vram_gb"[[:space:]]*:[[:space:]]*\([0-9.][0-9.]*\).*/\1/p' "$1/job.json" 2>/dev/null | head -1)
+    mem=$(nvidia-smi --query-gpu=memory.total,memory.used --format=csv,noheader,nounits 2>/dev/null | head -1)
+    [ -n "$mem" ] || return 0
+    GPU_WHY=$(awk -v m="$mem" -v want="$want" -v others=8 'BEGIN {
+        split(m, a, ","); t = a[1] / 1024; u = a[2] / 1024
+        if (t <= 0 || (want != "" && want + 0 == 0)) exit
+        need = (want != "") ? (want + 0 < t ? want + 0 : t) : t - others; free = t - u
+        if (free < need) printf "the graphics card has %.1f GB free (%.1f of %.1f GB in use by other programs); the job needs %.1f GB", free, u, t, need }')
+    if [ -n "$GPU_WHY" ]; then GPU_NEXT=$(( $(date +%s) + 60 )); fi
+}
+
 # The oldest folder that has 'ready' and no status.json yet, or nothing.
 next_job() {
     local mtime d
@@ -179,6 +222,7 @@ main() {
     exec 9> "$ROOT/runner.lock"
     if ! flock -n 9; then log "another runner holds runner.lock; pid $$ exits"; sleep 30; exit 0; fi
     log "runner up (pid $$)"
+    rm -f "$ROOT/runner.hold"   # a hold left by the runner before this one
 
     # A job left 'running' by a crash or reboot is marked failed, never silently rerun.
     local d sf
@@ -204,7 +248,10 @@ main() {
         fi
         skip_cancelled
         next=$(next_job)
-        if [ -z "$next" ]; then sleep 2; continue; fi
+        why=$(pause_hold)
+        if [ -z "$why" ] && [ -n "$next" ]; then gpu_hold "$next"; why=$GPU_WHY; fi
+        set_hold "$why"
+        if [ -z "$next" ] || [ -n "$why" ]; then sleep 2; continue; fi
         run_job "$next" || log "runner error on $(basename "$next")"
     done
 }
