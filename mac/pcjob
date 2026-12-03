@@ -251,15 +251,17 @@ def op_mkdir_job(job_id):
             "mkdir -p " + q(ROOT + "/jobs/" + job_id))
 
 
-def op_mark_ready(job_id, timeout_s, lane="", vram_gb=None):
+def op_mark_ready(job_id, timeout_s, lane="", vram_gb=None, first=False):
     js = json.dumps({"timeout_s": timeout_s, **({"lane": lane} if lane else {}),
                      **({"vram_gb": vram_gb} if vram_gb is not None else {})})
     d = ROOT + "/jobs/" + job_id
-    # the lane file goes before 'ready': the runners pick a job by its lane the moment 'ready' appears
+    # the lane and first files go before 'ready': the runners pick a job by them the moment 'ready' appears
     return ((f"Set-Content '{ROOT}/jobs/{job_id}/lane' '{lane}'; " if lane else "") +
+            (f"Set-Content '{ROOT}/jobs/{job_id}/first' x; " if first else "") +
             f"Set-Content '{ROOT}/jobs/{job_id}/job.json' '{js}'; "
             f"Set-Content '{ROOT}/jobs/{job_id}/ready' (Get-Date -Format o)",
             ("printf '%s\\n' " + q(lane) + " > " + q(d + "/lane") + " && " if lane else "") +
+            ("echo x > " + q(d + "/first") + " && " if first else "") +
             "printf '%s\\n' " + q(js) + " > " + q(d + "/job.json") + " && " + iso_now() + " > " + q(d + "/ready"))
 
 
@@ -397,6 +399,15 @@ def cmd_secret(a):
         has = on_pc(op_has_secret, a.name).strip() == "yes"
         print(f"{a.name}: {'on the PC' if has else 'not on the PC'}")
         sys.exit(0 if has else 1)
+
+
+def op_first(job_id):
+    """A 'first' file in a queued job's folder: its runner takes it before every job without one (oldest first among
+    them). For a deadline, e.g. a film's renders on its last evening; a job that already started is not touched."""
+    d = ROOT + "/jobs/" + job_id
+    return (f"if (Test-Path '{d}/status.json') {{ 'started already' }} else {{ Set-Content '{d}/first' x; 'first' }}",
+            "if [ -f " + q(d + "/status.json") + " ]; then echo 'started already'; else echo x > " + q(d + "/first")
+            + " && echo first; fi")
 
 
 def op_cancel(job_id):
@@ -892,7 +903,7 @@ def cmd_run(a):
         on_pc(op_mkdir_job, job_id)
         print(f"sending {job_id} ({size / 1e6:.1f} MB)")
         scp(str(tar), f"{HOST}:{ROOT}/jobs/{job_id}/in.tar")
-    on_pc(op_mark_ready, job_id, a.timeout, lane, getattr(a, "vram_gb", None))
+    on_pc(op_mark_ready, job_id, a.timeout, lane, getattr(a, "vram_gb", None), bool(getattr(a, "first", False)))
     note_sent(job_id, src, a)
     print(job_id)
     if a.wait or a.fetch:
@@ -1035,6 +1046,11 @@ def cmd_cancel(a):
     ids_ok(a.id)
     on_pc(op_cancel, a.id)
     print(f"cancel requested for {a.id}")
+
+
+def cmd_first(a):
+    ids_ok(a.id)
+    print(f"{a.id}: " + on_pc(op_first, a.id).strip())
 
 
 def cmd_rm(a):
@@ -1309,8 +1325,11 @@ def main():
                    "the GPU job instead of behind it (Windows PC)")
     r.add_argument("--vram-gb", type=float, default=None, help="GB of graphics memory the job needs free before the main "
                    "runner starts it (0 = it does not use the card; default: the card less 8 GB)")
+    r.add_argument("--first", action="store_true", help="go ahead of every queued job without --first (oldest first "
+                   "among them); for a deadline, not for everyday work")
     for n in ("status", "log", "cancel", "rm"):
         sub.add_parser(n).add_argument("id")
+    sub.add_parser("first", help="move a queued job ahead of every job without --first").add_argument("id")
     w = sub.add_parser("wait"); w.add_argument("id"); w.add_argument("--max", type=int, default=7200, help="seconds of running")
     w.add_argument("--queue-max", type=int, default=QUEUE_MAX, help="seconds of waiting in the queue first")
     f = sub.add_parser("fetch"); f.add_argument("id"); f.add_argument("dest")
@@ -1362,7 +1381,7 @@ def main():
                   + ("; every job waits for them" if CFG.get("cheap_only") else "; jobs wait only with --cheap or LAZY_CHEAP=1"))
     else:
         {"run": cmd_run, "status": cmd_status, "list": cmd_list, "log": cmd_log, "wait": cmd_wait,
-         "fetch": cmd_fetch, "cancel": cmd_cancel, "rm": cmd_rm, "prune": cmd_prune, "sleep": cmd_sleep, "put": cmd_put, "push-runner": cmd_push_runner,
+         "fetch": cmd_fetch, "cancel": cmd_cancel, "first": cmd_first, "rm": cmd_rm, "prune": cmd_prune, "sleep": cmd_sleep, "put": cmd_put, "push-runner": cmd_push_runner,
          "pair": cmd_pair, "info": cmd_info, "quiet": cmd_quiet, "pause": cmd_pause, "lane": cmd_lane, "secret": cmd_secret}[a.cmd](a)
 
 

@@ -189,15 +189,18 @@ set_hold() {  # why ('' = none): runner.hold = "<since> <why>" while the queue w
     HOLD_TEXT=$1
 }
 
-# The oldest folder that has 'ready' and no status.json yet, or nothing.
+# The oldest folder that has 'ready' and no status.json yet, or nothing; one with a 'first' file goes ahead of the rest.
 next_job() {
-    local r d m best="" bestm=""
+    local r d m k best="" bestm="" bestk=""
     for r in "$JOBS"/*/ready; do
         [ -f "$r" ] || continue
         d=$(dirname "$r")
         [ -f "$d/status.json" ] && continue
         m=$(stat -f %m "$r" 2>/dev/null) || continue
-        if [ -z "$bestm" ] || [ "$m" -lt "$bestm" ]; then bestm=$m; best=$d; fi
+        if [ -f "$d/first" ]; then k=0; else k=1; fi
+        if [ -z "$bestm" ] || [ "$k" -lt "$bestk" ] || { [ "$k" -eq "$bestk" ] && [ "$m" -lt "$bestm" ]; }; then
+            bestk=$k; bestm=$m; best=$d
+        fi
     done
     [ -n "$best" ] && echo "$best"
 }

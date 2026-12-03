@@ -207,11 +207,14 @@ gpu_hold() {
     if [ -n "$GPU_WHY" ]; then GPU_NEXT=$(( $(date +%s) + 60 )); fi
 }
 
-# The oldest folder that has 'ready' and no status.json yet, or nothing.
+# The oldest folder that has 'ready' and no status.json yet, or nothing; one with a 'first' file goes ahead of the rest.
 next_job() {
     local mtime d
-    find "$JOBS" -mindepth 2 -maxdepth 2 -name ready -printf '%T@\t%h\n' 2>/dev/null | sort -n |
+    find "$JOBS" -mindepth 2 -maxdepth 2 -name ready -printf '%T@\t%h\n' 2>/dev/null |
     while IFS=$'\t' read -r mtime d; do
+        if [ -f "$d/first" ]; then printf '0\t%s\t%s\n' "$mtime" "$d"; else printf '1\t%s\t%s\n' "$mtime" "$d"; fi
+    done | sort -k1,1n -k2,2n |
+    while IFS=$'\t' read -r _ mtime d; do
         if [ ! -f "$d/status.json" ]; then echo "$d"; break; fi
     done
 }

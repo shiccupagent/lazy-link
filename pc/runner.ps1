@@ -12,7 +12,8 @@ RENDER_ROOT = C:\lazylink, FFMPEG and BLENDER when found), keeps the PC awake wh
 the whole process tree on timeout or when a 'cancel' file appears, then packs out\ into out.tar.
 status.json is the state: queued -> running -> done | failed | timeout | cancelled.
 A job cancelled before it starts goes straight from queued to cancelled (seconds 0, empty out.tar).
-One job at a time, oldest first. When this file changes on disk the runner exits and the task's
+One job at a time, oldest first, except that a job with a 'first' file (`pcjob run --first`, `pcjob first ID`)
+goes ahead of every job without one (oldest first among them). When this file changes on disk the runner exits and the task's
 loop starts the new copy (that is how `pcjob push-runner` updates it).
 
 Lanes: a job folder with a 'lane' file (one word, e.g. test) belongs to that lane's runner, not this one. The main
@@ -444,7 +445,7 @@ while ($true) {
     $next = Get-ChildItem $Jobs -Directory |
         Where-Object { (Test-Path (Join-Path $_.FullName 'ready')) -and -not (Test-Path (Join-Path $_.FullName 'status.json')) -and
                        (Get-Lane $_.FullName) -eq $Lane } |
-        Sort-Object CreationTime | Select-Object -First 1
+        Sort-Object @{ Expression = { -not (Test-Path (Join-Path $_.FullName 'first')) } }, CreationTime | Select-Object -First 1
     try { Watch-Warm } catch { Write-Log "warm check failed: $_"; try { Stop-Warm 'its check failed' } catch {} }
     $why = $null
     try { $why = Get-Hold $next } catch { Write-Log "hold check failed: $_" }   # a broken check never blocks the queue
