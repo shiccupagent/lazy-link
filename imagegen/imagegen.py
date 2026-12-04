@@ -229,7 +229,33 @@ def with_pictures(asks_file):
     return asks, [(src, dest) for dest, src in sent.items()]
 
 
-ASK_KEYS = {"name", "params", "image", "loop", "cutout", "frames"}   # an ask for make; recipe inputs go in "params"
+ASK_KEYS = {"name", "params", "image", "loop", "cutout", "frames", "facet"}   # an ask for make; recipe inputs go in "params"
+FACET_KEYS = {"colors": (0, 64), "cells": (0, 200), "keep_texture": None}   # make mesh "facet": facet_glb.py options
+
+
+def facet_errors(key, r, x):
+    """A mesh ask's "facet": true, or {"colors": K, "cells": N, "keep_texture": true}: a low-poly faceted copy
+    (<name>__mesh-facet.glb, facet_glb.py) is written on this computer as the job returns (2026-12-04, key-art look match)."""
+    f, name = x["facet"], x.get("name")
+    if "faces" not in r["params"]:
+        return [f"{name}: facet makes 3D models faceted; {key} makes no 3D model (use make mesh)"]
+    if f is True:
+        return []
+    if not isinstance(f, dict):
+        return [f"{name}: facet is true or {{\"colors\": 12, \"cells\": 24, \"keep_texture\": false}}, not {f!r}"]
+    errs = [f"{name}: facet has no option {k!r} (it takes {', '.join(FACET_KEYS)})" for k in f if k not in FACET_KEYS]
+    for k, lim in FACET_KEYS.items():
+        if k not in f:
+            continue
+        v = f[k]
+        if lim is None:
+            if not isinstance(v, bool):
+                errs.append(f"{name}: facet {k} is true or false, not {v!r}")
+        elif isinstance(v, bool) or not isinstance(v, int) or not lim[0] <= v <= lim[1]:
+            errs.append(f"{name}: facet {k} is a whole number {lim[0]}..{lim[1]} (0 = off), not {v!r}")
+    if f.get("cells") and f.get("keep_texture"):
+        errs.append(f"{name}: facet cells moves the corners off their UVs, so it cannot keep_texture; pick one")
+    return errs
 
 
 def ask_errors(key, r, asks):
@@ -246,6 +272,8 @@ def ask_errors(key, r, asks):
             if k not in ASK_KEYS and not k.startswith("_"):
                 errs.append(f"{x.get('name')}: {k!r} belongs inside \"params\"" if k in r["params"] or "." in k
                             else f"{x.get('name')}: unknown key {k!r} (an ask has {', '.join(sorted(ASK_KEYS))})")
+        if "facet" in x:
+            errs += facet_errors(key, r, x)
         same = json.dumps([x.get("params", {}), x.get("image")], sort_keys=True)
         if same in seen:
             errs.append(f"{x.get('name')}: same params as {seen[same]} (same take twice); give it its own \"seed\"")
@@ -280,6 +308,12 @@ def make(key, asks, out, timeout):
     errs = ask_errors(key, r, asks)
     if errs:
         sys.exit("imagegen make: nothing sent, these asks do not fit the recipe:\n  " + "\n  ".join(errs))
+    facets = {x["name"]: x.pop("facet") for x in asks if "facet" in x}   # done here after the job, never sent
+    if facets:
+        try:
+            import facet_glb
+        except ImportError as e:
+            sys.exit(f"imagegen make: nothing sent, facet needs numpy and Pillow on this computer (pip3 install numpy pillow): {e}")
     timeout = job_timeout(timeout, len(asks), r.get("ask_s", 0), "asks")
     for x in asks:   # video: "seconds" -> the frame count the model takes (4n + 1)
         p = x.get("params", {})
@@ -298,7 +332,29 @@ def make(key, asks, out, timeout):
     print(f"ComfyUI start {t['comfy_boot_s']} s ({t.get('comfy', 'own')})")
     for row in t["runs"]:
         print(f"{key:6} {row['ask']:24} {row['seconds']:7.1f} s  {row['files']} file(s){'  (first: loads the model)' if row['cold'] else ''}")
+    failed = facet_outputs(key, facets, out)
     print(f"results in {out}")
+    if failed:
+        sys.exit("imagegen make: the job's models came back, but these faceted copies were not made:\n  " + "\n  ".join(failed))
+
+
+def facet_outputs(key, facets, out):
+    """Writes <name>__<key>[-n]-facet.glb beside each .glb an ask with "facet" made; returns what failed."""
+    failed = []
+    for name, opts in facets.items():
+        opts = {} if opts is True else opts
+        glbs = [g for g in sorted(Path(out).glob(f"{name}__{key}*.glb")) if not g.stem.endswith("-facet")]
+        if not glbs:
+            failed.append(f"{name}: no {name}__{key}*.glb came back to facet")
+        for g in glbs:
+            import facet_glb
+            dst = g.with_name(g.stem + "-facet.glb")
+            try:
+                faces, mb = facet_glb.facet(g, dst, opts.get("colors", 0), opts.get("cells", 0), opts.get("keep_texture", False))
+                print(f"facet: {dst.name} ({faces} faces, {mb:.2f} MB)")
+            except Exception as e:   # one bad model never hides the rest; all are named at the end
+                failed.append(f"{g.name}: {e}")
+    return failed
 
 
 def main():

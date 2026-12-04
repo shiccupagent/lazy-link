@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Tests for facet_glb.py: low-poly faceted copies of generated models for the key-art look match (2026-12-04).
 Each face gets one flat normal and the colour map's colour under it, in linear light."""
+import contextlib
 import io
 import json
 import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from PIL import Image
@@ -109,6 +111,65 @@ class Facet(unittest.TestCase):
     def test_cells_with_keep_texture_is_refused(self):
         with self.assertRaises(ValueError):
             fg.facet(self.src, self.d / "out.glb", cells=8, keep_texture=True)
+
+
+class MakeFacet(unittest.TestCase):
+    """make mesh asks may carry "facet": the faceted copy is written beside each returned .glb, never sent to the PC."""
+    def setUp(self):
+        import imagegen
+        self.ig = imagegen
+        self.r = imagegen.MODELS["recipes"]["mesh"]
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup)
+        self.d = Path(t.name)
+
+    def errs(self, facet, key="mesh"):
+        return self.ig.ask_errors(key, self.ig.MODELS["recipes"][key], [{"name": "a", "image": "a.png", "facet": facet}])
+
+    def test_good_and_bad_facet_asks(self):
+        self.assertEqual(self.errs(True), [])
+        self.assertEqual(self.errs({"colors": 12, "cells": 24}), [])
+        self.assertEqual(self.errs({"colors": 12, "keep_texture": True}), [])
+        self.assertTrue(any("no option 'cell'" in e for e in self.errs({"cell": 3})))
+        self.assertTrue(any("colors is a whole number" in e for e in self.errs({"colors": True})))
+        self.assertTrue(any("colors is a whole number" in e for e in self.errs({"colors": 500})))
+        self.assertTrue(any("cannot keep_texture" in e for e in self.errs({"cells": 8, "keep_texture": True})))
+        self.assertTrue(any("not 'yes'" in e for e in self.errs("yes")))
+        self.assertTrue(any("makes no 3D model" in e for e in self.ig.ask_errors(
+            "music3", self.ig.MODELS["recipes"]["music3"], [{"name": "m", "params": {"prompt": "x"}, "facet": True}])))
+
+    def test_make_strips_facet_then_facets_what_comes_back(self):
+        asks = self.d / "asks.json"
+        asks.write_text(json.dumps([{"name": "crate", "image": "crate.png", "facet": {"colors": 4}},
+                                    {"name": "lamp", "image": "lamp.png"}]))
+        out = self.d / "out"
+        sent = {}
+
+        def fake_send(files, ps1, want, name, o, timeout, **kw):
+            sent["asks"] = json.loads(Path(files[2]).read_text())
+            o.mkdir(parents=True, exist_ok=True)
+            textured_glb(o / "crate__mesh.glb"); textured_glb(o / "lamp__mesh.glb")
+            (o / "timings.json").write_text(json.dumps({"comfy_boot_s": 1, "runs": [
+                {"ask": "crate", "seconds": 1, "files": 1, "cold": True}, {"ask": "lamp", "seconds": 1, "files": 1, "cold": False}]}))
+        with mock.patch.object(self.ig, "send", fake_send), contextlib.redirect_stdout(io.StringIO()):
+            self.ig.make("mesh", asks, out, None)
+        self.assertNotIn("facet", json.dumps(sent["asks"]))
+        self.assertTrue((out / "crate__mesh-facet.glb").exists())
+        self.assertFalse((out / "lamp__mesh-facet.glb").exists(), "only the asks that want it")
+        j, b = fg.read_glb(out / "crate__mesh-facet.glb")
+        self.assertIn("COLOR_0", j["meshes"][0]["primitives"][0]["attributes"])
+
+    def test_a_missing_or_bad_model_is_named_and_the_rest_still_made(self):
+        textured_glb(self.d / "a__mesh.glb")
+        (self.d / "a__mesh-1.glb").write_bytes(b"not a model")
+        with contextlib.redirect_stdout(io.StringIO()):
+            failed = self.ig.facet_outputs("mesh", {"a": True, "gone": True}, self.d)
+        self.assertTrue((self.d / "a__mesh-facet.glb").exists())
+        self.assertEqual(len(failed), 2, failed)
+        self.assertTrue(any(f.startswith("a__mesh-1.glb") for f in failed))
+        self.assertTrue(any(f.startswith("gone:") for f in failed))
+        with contextlib.redirect_stdout(io.StringIO()):   # a second pass never facets a -facet copy
+            self.ig.facet_outputs("mesh", {"a": True}, self.d)
+        self.assertFalse((self.d / "a__mesh-facet-facet.glb").exists())
 
 
 if __name__ == "__main__":
