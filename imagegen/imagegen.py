@@ -9,6 +9,7 @@ headless) and bring the files back to the Mac. Models, licences and settings: mo
   imagegen.py one "prompt" --out DIR [--model krea2] [--size 1024x1024] [--seed N] [--name N]
   imagegen.py fetch [--models krea2] [--recipes audio,mesh]   download missing model files (official repos, sha256-checked)
   imagegen.py make RECIPE ASKS.json --out DIR   sound (sfx, audio), 3D (mesh), maps (normal + depth) or video from a recipe
+  imagegen.py facet GLB... --out DIR [--colors K] [--cells N]   low-poly faceted copies (flat normals + face colours)
   imagegen.py tile PICTURE... --out DIR      seamless copy of each surface picture, on this computer, no AI (tiles.py)
   imagegen.py pbr PICTURE... --out DIR [--material NAME] [--rough R] [--rough-var V] [--detail D] [--metal 0|1|edges] [--tile]
                                              roughness, metal and ORM maps from surface pictures, on this computer, no AI (pbr.py)
@@ -330,6 +331,11 @@ def main():
     tl.add_argument("--flatten", type=float, help="even out light drift wider than this share; 0 = off (tiles.FLATTEN)")
     sk = sub.add_parser("shrink", help="phone-size copies of .glb files (512 px JPEG textures); needs Pillow here")
     sk.add_argument("glbs", nargs="+"); sk.add_argument("--out", required=True)
+    fc = sub.add_parser("facet", help="low-poly faceted copies of .glb files: flat normals, flat face colours (facet_glb.py); needs numpy and Pillow here")
+    fc.add_argument("glbs", nargs="+"); fc.add_argument("--out", required=True)
+    fc.add_argument("--colors", type=int, default=0, help="snap face colours to K shared colours, e.g. 12 (0 = off)")
+    fc.add_argument("--cells", type=int, default=0, help="chunkier shape: merge corners on an N-cells-wide grid, e.g. 16-40 (0 = off)")
+    fc.add_argument("--keep-texture", action="store_true", help="keep the colour map instead of flat face colours")
     pb = sub.add_parser("pbr", help="roughness and metal maps (plus one ORM) from surface pictures (pbr.py); needs numpy and Pillow here")
     pb.add_argument("pictures", nargs="+"); pb.add_argument("--out", required=True)
     pb.add_argument("--material", help="a preset from imagegen/pbr_materials.json, e.g. wood_lacquer")
@@ -434,6 +440,17 @@ def main():
         for g in a.glbs:
             src = Path(g).resolve()
             print(f"shrink: {out / (src.stem + '-small.glb')} ({shrink_glb.shrink(src, out / (src.stem + '-small.glb')):.2f} MB)")
+    elif a.cmd == "facet":
+        try:
+            import facet_glb
+        except ImportError as e:
+            sys.exit(f"imagegen facet needs numpy and Pillow on this computer (pip3 install numpy pillow): {e}")
+        out = Path(a.out).expanduser().resolve(); out.mkdir(parents=True, exist_ok=True)
+        for g in a.glbs:
+            src = Path(g).resolve()
+            dst = out / (src.stem + "-facet.glb")
+            faces, mb = facet_glb.facet(src, dst, a.colors, a.cells, a.keep_texture)
+            print(f"facet: {dst} ({faces} faces, {mb:.2f} MB)")
     elif a.cmd == "preview":
         d = Path(a.dir).resolve()
         glbs = sorted(d.glob("*.glb"))
