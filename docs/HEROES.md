@@ -46,6 +46,13 @@ bone.quaternion = inverse(parentNow) * target              // back into the bone
 and move the hip bone by the hip joint's offset from rest, divided by the mesh's scale. A death can bake the posed skin
 into one piece per bone (the bone that weighs most on each triangle) and throw the pieces.
 
+## Light it like your other characters
+
+The mesh model's material says the character is partly metal (glTF's metallic factor is 1 and the map's blue channel
+averaged 0.45 on the first character). Metal takes almost no diffuse light, so in a game the side away from the sun
+goes near black, even with a clean texture. `hero.py make` writes its `.glb` matte (metal 0, roughness 0.82, no AO
+map; `matte()` in hero.py). A file made another way needs the same, or your game's character material in its place. The back gate cannot catch this, because it renders flat colour: look at a game shot from behind too.
+
 ## Numbers from the first character (2026-12-06, RTX 3090)
 
 | step | time |

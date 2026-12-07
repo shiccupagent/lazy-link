@@ -151,6 +151,26 @@ def sheet(rows, back, out):
     s.save(out)
 
 
+def matte(glb, roughness=0.82):
+    """Rewrites a .glb's materials in place as matte: no metal (glTF's metallic factor is 1, so the mesh model's map
+    made the first hero 0.45 metal and its shaded side near black in a game), a fixed roughness, no AO map."""
+    import struct
+    b = Path(glb).read_bytes()
+    n = struct.unpack('<I', b[12:16])[0]
+    j = json.loads(b[20:20 + n])
+    for m in j.get('materials', []):
+        pbr = m.setdefault('pbrMetallicRoughness', {})
+        pbr.pop('metallicRoughnessTexture', None)
+        pbr['metallicFactor'] = 0.0
+        pbr['roughnessFactor'] = roughness
+        m.pop('occlusionTexture', None)
+    js = json.dumps(j, separators=(',', ':')).encode()
+    js += b' ' * (-len(js) % 4)
+    rest = b[20 + n:]
+    body = struct.pack('<I', len(js)) + b'JSON' + js + rest
+    Path(glb).write_bytes(b[:8] + struct.pack('<I', 12 + len(body)) + body)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -215,6 +235,7 @@ def main():
     stem, d, g = good[0]
     glb = out / f'{name}.glb'
     run([sys.executable, SHRINK, d / 'rigged.glb', glb, '--px', str(spec.get('px', 2048))])
+    matte(glb)
     report.update({'winner': stem, 'glb': glb.name, 'bytes': glb.stat().st_size, 'joints': json.loads((d / 'joints.json').read_text()).get('joints')})
     (out / 'hero.json').write_text(json.dumps(report, indent=1))
     print(f'hero: {glb} ({glb.stat().st_size / 1e6:.2f} MB), seed {stem}, sheet {out / "sheet.png"}')
