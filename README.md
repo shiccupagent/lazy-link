@@ -113,7 +113,6 @@ They need ffmpeg and `pip3 install numpy scipy pillow` on your small computer.
 ./imagegen/imagegen.py bump floor.png --out out/                             # bump maps: a normal map + a height map, so a flat picture looks raised in games and 3D
 ./imagegen/imagegen.py pbr floor.png --material wood_lacquer --out out/     # roughness + metal + ORM maps (no AI; presets in imagegen/pbr_materials.json)
 ./imagegen/imagegen.py shrink out/red-mug__mesh.glb --out out/               # game-size .glb: 512 px JPEG textures instead of PNG
-hero/hero.py make hero/examples/hero.json --out out/hero/                   # picture -> rigged game hero (.glb), back checked (docs/HEROES.md)
 python3 imagegen/bake.py model.glb --out out/bake/ --mode full               # light map + AO baked on the PC's GPU (Windows PC only, see below)
 ./local/local.py ask-one "Explain Wake-on-LAN in two sentences"
 ./local/local.py ask local/examples-asks.jsonl --out out/
