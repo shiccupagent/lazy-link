@@ -1,0 +1,10 @@
+{
+ "name": "explorer",
+ "front_ask": {"prompt": "A cheerful chibi explorer kid, big head, short brown hair, green jacket, olive shorts, blue sneakers, brown canvas backpack, standing facing the camera, arms a little out from the sides, full body, plain white background, soft 3D game character render"},
+ "back_prompt": "The same chibi kid from the first image seen from directly behind, back view, full body, arms a little out from the sides, brown canvas backpack with two straps and a top flap, plain white background, same style",
+ "back_seed": 5,
+ "seeds": [7, 11],
+ "faces": 5000,
+ "texture": 2048,
+ "px": 2048
+}
