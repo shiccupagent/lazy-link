@@ -169,7 +169,11 @@ def _send(pc, files, ps1, want, name, out, timeout, sh, warm):
         job_id = pc.cmd_run(a)   # sends it and returns; run sets a.timeout when it was None
     a.fetch = str(out)
     pc.finish(job_id, a)
-    pc.cmd_rm(Namespace(id=job_id))
+    try:
+        pc.cmd_rm(Namespace(id=job_id))
+    except SystemExit as e:   # 2026-12-08: the runner still held log.txt; the fetched results must survive that
+        print(f"imagegen: {job_id}: results fetched; PC cleanup failed, `pcjob prune` clears it later: {e}",
+              file=sys.stderr, flush=True)
 
 
 def job_timeout(timeout, n, per_ask, what):

@@ -53,7 +53,11 @@ def submit(ig, files, ps1, out, timeout, wait, name, label, on_fail=None):
                                                    wait=False, fetch=None))
         state = pc.cmd_wait(argparse.Namespace(id=job_id, max=timeout + 300, queue_max=wait))["state"]
         pc.cmd_fetch(argparse.Namespace(id=job_id, dest=str(out)))   # log and blender.log come back even on failure
-        pc.cmd_rm(argparse.Namespace(id=job_id))
+        try:
+            pc.cmd_rm(argparse.Namespace(id=job_id))
+        except SystemExit as e:   # 2026-12-08: a cleanup failure after the fetch must not lose the results
+            print(f"{label}: {job_id}: results fetched; PC cleanup failed, `pcjob prune` clears it later: {e}",
+                  file=sys.stderr, flush=True)
         job_id = None
         if state != "done":
             reason = on_fail(out) if on_fail else None

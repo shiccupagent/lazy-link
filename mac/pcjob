@@ -449,8 +449,13 @@ def op_prune_list():
 
 
 def op_remove_job(job_id):
-    return (f"Remove-Item '{ROOT}/jobs/{job_id}' -Recurse -Force",
-            "rm -rf " + q(ROOT + "/jobs/" + job_id))
+    """Retries for up to 10 s: right after a job ends the runner can still hold its log.txt open
+    (2026-12-08: 20261208-120632-compare-film, 'being used by another process')."""
+    d = f"{ROOT}/jobs/{job_id}"
+    return (f"$p = '{d}'; for ($i = 1; $i -le 6; $i++) {{ if (-not (Test-Path $p)) {{ break }}; "
+            f"try {{ Remove-Item $p -Recurse -Force -ErrorAction Stop; break }} "
+            f"catch {{ if ($i -eq 6) {{ throw }}; Start-Sleep -Seconds 2 }} }}",
+            "for i in 1 2 3 4 5 6; do rm -rf " + q(d) + " && break; sleep 2; done; [ ! -e " + q(d) + " ]")
 
 
 def op_media_size(name):
