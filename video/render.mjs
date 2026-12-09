@@ -12,9 +12,9 @@
 //
 // CHROME=/path/to/chrome overrides the browser search.
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, extname, join, resolve, sep } from 'node:path';
 
@@ -56,7 +56,49 @@ function findChrome() {
 
 // Set by main() once Chrome runs. A signal (the job runner stopping us) must still remove Chrome and its profile.
 let stopChrome = () => {};
+let askChromeToClose = null;   // set once DevTools is connected: Browser.close, Chrome's own clean shutdown
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { await stopChrome(); process.exit(130); });
+
+// Starts headless Chrome on a profile of its own and waits up to 30 s for its first page over DevTools.
+// --remote-debugging-port=0: Chrome takes a free port and writes it to DevToolsActivePort in its profile, so two
+// renders on one machine never share a port (a fixed random pick could land on another job's Chrome).
+// Returns { page } or, when Chrome never answers, { why } with that Chrome stopped and its profile deleted.
+async function openChrome(chromePath, gpuFlags) {
+  // Profiles a killed render left behind (6 h old and more; one Chrome still holds is skipped): 2026-12-09 the Kiln had 11.
+  for (const d of readdirSync(tmpdir()).filter((n) => n.startsWith('webvideo-cdp-'))) {
+    try { const f = join(tmpdir(), d); if (Date.now() - statSync(f).mtimeMs > 6 * 3600e3) rmSync(f, { recursive: true, force: true }); } catch { /* in use */ }
+  }
+  const profile = mkdtempSync(join(tmpdir(), 'webvideo-cdp-'));
+  let chromeError = null;
+  const chrome = spawn(chromePath, ['--headless=new', '--mute-audio', ...gpuFlags,
+    '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--no-first-run', 'about:blank'],
+  { stdio: 'ignore' });
+  chrome.on('error', (e) => { chromeError = e; });
+  // Wait for Chrome to really exit before deleting its profile: deleting straight after kill() races with a Chrome
+  // that is still shutting down and re-creates files, and the profile survives.
+  const chromeGone = () => new Promise((r) => { if (chrome.exitCode !== null || chrome.signalCode) return r(); chrome.once('exit', r); setTimeout(r, 4000); });
+  // Windows: chrome.exe's GPU and renderer children outlive kill() and hold the profile's files; end the whole tree.
+  const kill = () => (process.platform === 'win32' && chrome.pid ? spawnSync('taskkill', ['/T', '/F', '/PID', String(chrome.pid)], { stdio: 'ignore' }) : chrome.kill());
+  // Ask first (a clean exit releases the profile; a forced tree kill of a healthy Chrome left it behind, Kiln 2026-12-09),
+  // and end the whole tree only if Chrome is still running 4 s later or was never reachable.
+  askChromeToClose = null;
+  stopChrome = async () => { try { if (askChromeToClose) { askChromeToClose(); await chromeGone(); }
+    if (chrome.exitCode === null && !chrome.signalCode) { const gone = chromeGone(); kill(); await gone; } await sleep(300); rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* best effort on a signal */ } };
+  let page, port;
+  for (let i = 0; i < 60 && !page; i++) {
+    if (chromeError) { await stopChrome(); throw new Error(`could not start Chrome at ${chromePath}: ${chromeError.message}`); }
+    if (chrome.exitCode !== null || chrome.signalCode) break;
+    if (!port) { try { port = Number(readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split(/\r?\n/)[0]) || 0; } catch { /* not written yet */ } }
+    if (port) { try { page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page'); } catch { /* not listening yet */ } }
+    if (!page) await sleep(500);
+  }
+  if (page) return { page };
+  const why = chrome.exitCode !== null || chrome.signalCode
+    ? `Chrome exited (${chrome.exitCode ?? chrome.signalCode}) before opening its debugging port`
+    : `Chrome did not open its debugging port within 30 s${port ? ` (it named port ${port})` : ' (it never named one)'}`;
+  await stopChrome();
+  return { why };
+}
 
 async function main(software = false) {
   const chromePath = findChrome();
@@ -74,33 +116,24 @@ async function main(software = false) {
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
 
-  const debugPort = 9300 + Math.floor(Math.random() * 500);
-  const profile = mkdtempSync(join(tmpdir(), 'webvideo-cdp-'));
-  let chromeError = null;
   // software: Chrome's own CPU renderer (SwiftShader), for when the graphics card gives this session no WebGL
   const gpuFlags = software ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
     : ['--force_high_performance_gpu', '--ignore-gpu-blocklist', '--enable-gpu', '--enable-unsafe-webgpu'];
-  const chrome = spawn(chromePath, ['--headless=new', '--mute-audio', ...gpuFlags,
-    `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--no-first-run', 'about:blank'],
-  { stdio: 'ignore' });
-  chrome.on('error', (e) => { chromeError = e; });
-  // Wait for Chrome to really exit before deleting its profile: deleting straight after kill() races with a Chrome
-  // that is still shutting down and re-creates files, and the profile survives.
-  const chromeGone = () => new Promise((r) => { if (chrome.exitCode !== null || chrome.signalCode) return r(); chrome.once('exit', r); setTimeout(r, 4000); });
-  stopChrome = async () => { try { const gone = chromeGone(); chrome.kill(); await gone; await sleep(300); rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* best effort on a signal */ } };
   let ws = null;
   try {
-    let page;
-    for (let i = 0; i < 60 && !page; i++) {
-      if (chromeError) throw new Error(`could not start Chrome at ${chromePath}: ${chromeError.message}`);
-      try { page = (await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json()).find((t) => t.type === 'page'); }
-      catch { /* not listening yet */ }
-      if (!page) await sleep(500);
+    // A Chrome that never opens its debugging port (3 of 11 Kiln jobs on 2026-12-09, the jobs either side fine) is
+    // stopped, its profile deleted, and one fresh Chrome started: about 60 s of waiting in all.
+    let opened = await openChrome(chromePath, gpuFlags);
+    if (!opened.page) {
+      console.log(`render.mjs: ${opened.why}; starting a fresh Chrome with a new profile (2nd of 2 tries)`);
+      opened = await openChrome(chromePath, gpuFlags);
     }
-    if (!page) throw new Error(`Chrome did not open its debugging port ${debugPort}`);
+    if (!opened.page) throw new Error(`${opened.why} (tried twice, each time a fresh Chrome and profile)`);
+    const { page } = opened;
 
     ws = new WebSocket(page.webSocketDebuggerUrl);
     await new Promise((ok, bad) => { ws.onopen = ok; ws.onerror = () => bad(new Error('DevTools connection failed')); });
+    askChromeToClose = () => { try { ws.send(JSON.stringify({ id: 1e9, method: 'Browser.close' })); } catch { /* already gone */ } };
     let id = 0;
     const waiting = new Map();
     const pageErrors = [];   // the page's own errors, shown if it never gets ready
@@ -140,9 +173,17 @@ async function main(software = false) {
     let state = 'wait';
     for (let i = 0; i < 120 && state === 'wait'; i++) {
       state = await ev(READY);
-      if (state === 'wait') await sleep(250);
+      if (state !== 'wait') break;
+      // A navigate sent while Chrome's first tab is still settling can be dropped: the tab stays at about:blank
+      // (1 of 8 renders, 4 at once, Kiln 2026-12-09, old and new render.mjs alike). Every 2 s, send it again.
+      if (i % 8 === 7 && (await ev('location.href')) === 'about:blank') {
+        console.log('render.mjs: the tab was still at about:blank; opening the page again');
+        await send('Page.navigate', { url: url.href });
+      }
+      await sleep(250);
     }
-    if (state !== 'ok') throw new Error((state === 'wait' ? 'the page never set window.sceneReady' : `page not ready: ${state}`) +
+    const where = state === 'wait' ? await ev('location.href + " (" + document.readyState + ")"').catch(() => 'unknown') : '';
+    if (state !== 'ok') throw new Error((state === 'wait' ? `the page never set window.sceneReady (it is at ${where})` : `page not ready: ${state}`) +
       (pageErrors.length ? `; the page said: ${pageErrors.slice(0, 5).join(' | ').slice(0, 1200)}` : ''));
     console.log('gpu:', await ev(`(() => { const g = document.createElement('canvas').getContext('webgl2'); const x = g && g.getExtension('WEBGL_debug_renderer_info'); return x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : 'no WebGL2'; })()`));
 
@@ -158,9 +199,9 @@ async function main(software = false) {
     console.log(`rendered ${frames} frames (${secs} s at ${fps} fps, ${width}x${height})`);
     if (pageNotes.length) console.log(`the page said:\n  ${pageNotes.slice(0, 40).join('\n  ')}`);
   } finally {
+    await stopChrome();
     ws?.close();
     server.close();
-    await stopChrome();
   }
 }
 
