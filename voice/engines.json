@@ -170,7 +170,9 @@
    "blind_rank": "1 of 6, 1 of 6, 1 of 4",
    "word_errors": "0/152",
    "likeness": 0.883,
-   "vram_gb": 3.7
+   "vram_gb": 3.7,
+   "second_clip": "a second voice (a clear teacher) on 12 DRO lines: 1st blind against the old narrator slowed as viewers hear it ('clearly better', speed 'right'); word errors level (28 against 27 in 164 words, mostly digits); likeness 0.821",
+   "real_lines": "36 real narration lines: word errors level with the old narrator (38 against 39 in 512), steadier from line to line (0.866 against 0.809)"
   }
  },
  "zonos3": {
