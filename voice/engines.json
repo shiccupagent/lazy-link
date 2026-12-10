@@ -1,0 +1,270 @@
+{
+ "_doc": "Open voice engines that voice/tryvoice.py can install on the PC and test side by side: say the same lines in a cloned voice (a reference clip and its transcript), in a voice made from a written description, or in a built-in voice. Each engine gets its own venv and pinned weights. Licences were read on the model pages on 2026-12-09: weights and code must both allow commercial use. 'modes' lists what each engine can do; 'models' pins each mode's weights (repo, revision). 'pip' is a list of install steps (one uv pip install each); {src} is the engine's code folder when 'code_repo' is set. Engines whose weights do not allow commercial use are listed in 'not_tested' with the reason, so nobody tries them again.",
+ "qwen3tts": {
+  "name": "Qwen3-TTS 1.7B",
+  "maker": "Qwen (Alibaba)",
+  "released": "2026-01-21",
+  "licence": "Apache-2.0 (weights and code)",
+  "python": "3.12",
+  "torch": "torch==2.8.0 torchaudio==2.8.0",
+  "torch_index": "https://download.pytorch.org/whl/cu128",
+  "pip": [
+   [
+    "qwen-tts==0.1.1"
+   ]
+  ],
+  "models": {
+   "clone": [
+    "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "fd4b254389122332181a7c3db7f27e918eec64e3"
+   ],
+   "design": [
+    "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+    "5ecdb67327fd37bb2e042aab12ff7391903235d3"
+   ],
+   "stock": [
+    "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+    "0c0e3051f131929182e2c023b9537f8b1c68adfe"
+   ]
+  },
+  "modes": [
+   "clone",
+   "design",
+   "stock"
+  ],
+  "stock_voices": "Ryan, Aiden (English men); Uncle_Fu, Dylan, Eric (Chinese men); instruct sets the delivery",
+  "tested": {
+   "date": "2026-12-10",
+   "how": "8 prosody-hard narration lines, one clip cloned by every engine, loudness-matched, blind ranked by a listener model with a hidden duplicate as a check; Whisper word errors; ECAPA likeness to the clip",
+   "verdict": "lost: flattest copy of the voice (last of 6 blind), 3 word errors in 152",
+   "blind_rank": "6 of 6",
+   "word_errors": "3/152",
+   "likeness": 0.835,
+   "vram_gb": 4.7
+  }
+ },
+ "voxcpm2": {
+  "name": "VoxCPM2 2B",
+  "maker": "OpenBMB",
+  "released": "2026-04-03",
+  "licence": "Apache-2.0 (weights and code); the card forbids impersonation and fraud",
+  "python": "3.12",
+  "torch": "torch==2.8.0 torchaudio==2.8.0",
+  "torch_index": "https://download.pytorch.org/whl/cu128",
+  "pip": [
+   [
+    "voxcpm==2.0.3"
+   ]
+  ],
+  "models": {
+   "clone": [
+    "openbmb/VoxCPM2",
+    "7936080b41163874f38610f46f438e2c0757f9fd"
+   ],
+   "design": [
+    "openbmb/VoxCPM2",
+    "7936080b41163874f38610f46f438e2c0757f9fd"
+   ]
+  },
+  "modes": [
+   "clone",
+   "design"
+  ],
+  "tested": {
+   "date": "2026-12-10",
+   "how": "8 prosody-hard narration lines, one clip cloned by every engine, loudness-matched, blind ranked by a listener model with a hidden duplicate as a check; Whisper word errors; ECAPA likeness to the clip",
+   "verdict": "lost: close to the current narrator, no better (4 of 6 blind)",
+   "blind_rank": "4 of 6",
+   "word_errors": "2/152",
+   "likeness": 0.869,
+   "vram_gb": 6.1
+  }
+ },
+ "moss": {
+  "name": "MOSS-TTS v1.5 8B",
+  "maker": "OpenMOSS (Fudan)",
+  "released": "2026-05-25",
+  "licence": "Apache-2.0 (weights and code)",
+  "python": "3.12",
+  "torch": "torch==2.9.1 torchaudio==2.9.1",
+  "torch_index": "https://download.pytorch.org/whl/cu128",
+  "pip": [
+   [
+    "transformers==5.0.0",
+    "accelerate",
+    "soundfile",
+    "librosa",
+    "einops",
+    "safetensors",
+    "sentencepiece",
+    "tiktoken",
+    "huggingface_hub"
+   ]
+  ],
+  "models": {
+   "clone": [
+    "OpenMOSS-Team/MOSS-TTS-v1.5",
+    "e67c3af90c539c7cd018ea9d11563b93126a5423"
+   ]
+  },
+  "modes": [
+   "clone"
+  ],
+  "tested": {
+   "date": "2026-12-10",
+   "how": "8 prosody-hard narration lines, one clip cloned by every engine, loudness-matched, blind ranked by a listener model with a hidden duplicate as a check; Whisper word errors; ECAPA likeness to the clip",
+   "verdict": "beat the current narrator blind (2nd twice) but needs the whole 24 GB card and is about 5x slower than CosyVoice3",
+   "blind_rank": "2 of 6, twice",
+   "word_errors": "0/152",
+   "likeness": 0.852,
+   "vram_gb": 24.4
+  }
+ },
+ "cosyvoice3": {
+  "name": "Fun-CosyVoice3 0.5B",
+  "maker": "Alibaba FunAudioLLM",
+  "released": "2025-12-11",
+  "licence": "Apache-2.0 (weights and code)",
+  "python": "3.10",
+  "code_repo": "FunAudioLLM/CosyVoice",
+  "code_sha": "074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc",
+  "submodule": [
+   "shivammehta25/Matcha-TTS",
+   "dd9105b34bf2be2230f4aa1e4769fb586a3c824e",
+   "third_party/Matcha-TTS"
+  ],
+  "pip": [
+   [
+    "setuptools<81",
+    "wheel"
+   ],
+   [
+    "--no-build-isolation",
+    "openai-whisper==20231117"
+   ],
+   [
+    "--index-strategy",
+    "unsafe-best-match",
+    "-r",
+    "{src}/requirements.txt"
+   ]
+  ],
+  "models": {
+   "clone": [
+    "FunAudioLLM/Fun-CosyVoice3-0.5B-2512",
+    "29e01c4e8d000f4bcd70751be16fa94bf3d85a18"
+   ],
+   "instruct": [
+    "FunAudioLLM/Fun-CosyVoice3-0.5B-2512",
+    "29e01c4e8d000f4bcd70751be16fa94bf3d85a18"
+   ]
+  },
+  "modes": [
+   "clone",
+   "instruct"
+  ],
+  "tested": {
+   "date": "2026-12-10",
+   "how": "8 prosody-hard narration lines, one clip cloned by every engine, loudness-matched, blind ranked by a listener model with a hidden duplicate as a check; Whisper word errors; ECAPA likeness to the clip",
+   "verdict": "WINNER: 1st blind in three rounds (also against the old narrator slowed as viewers hear it); bit-identical takes for the same seed; no tempo change needed",
+   "blind_rank": "1 of 6, 1 of 6, 1 of 4",
+   "word_errors": "0/152",
+   "likeness": 0.883,
+   "vram_gb": 3.7
+  }
+ },
+ "zonos3": {
+  "name": "ZONOS3-Mini",
+  "maker": "Zyphra",
+  "released": "2026-11-09",
+  "licence": "Apache-2.0 weights, MIT code",
+  "python": "3.12",
+  "torch": "torch==2.9.1 torchaudio==2.9.1",
+  "torch_index": "https://download.pytorch.org/whl/cu128",
+  "code_repo": "Zyphra/ZONOS3-Mini",
+  "code_sha": "77a3bafdeb2eb2b99d1c15d2bf3339b6062bfc74",
+  "pip": [
+   [
+    "descript-audio-codec==1.0.0",
+    "transformers>=4.56.0,<=4.57.3",
+    "huggingface_hub",
+    "pyyaml",
+    "omegaconf",
+    "numpy",
+    "soundfile",
+    "tokenizers",
+    "kernels>=0.12.1",
+    "zyphra-textnorm==0.3.2",
+    "lmdb>=1.4",
+    "fastapi",
+    "pydantic>=2",
+    "pyicu-wheels>=2.14,<2.16",
+    "safetensors",
+    "einops",
+    "librosa"
+   ],
+   [
+    "--no-deps",
+    "-e",
+    "{src}/model"
+   ]
+  ],
+  "models": {
+   "clone": [
+    "Zyphra/ZONOS3-Mini",
+    "2921b8821772b0bd10a04456863d21abf9d2f283",
+    [
+     "lm/**",
+     "autoencoder/**",
+     "speaker_encoders/**",
+     "registries/**",
+     "assets/**",
+     "*.md"
+    ]
+   ],
+   "stock": [
+    "Zyphra/ZONOS3-Mini",
+    "2921b8821772b0bd10a04456863d21abf9d2f283",
+    [
+     "lm/**",
+     "autoencoder/**",
+     "speaker_encoders/**",
+     "registries/**",
+     "assets/**",
+     "*.md"
+    ]
+   ]
+  },
+  "modes": [
+   "clone",
+   "stock"
+  ],
+  "stock_voices": "assets/default_voices/English: Wyatt (American man), Thaddeus (announcer), Rupert (British man), Cillian (Irish man)",
+  "tested": {
+   "date": "2026-12-10",
+   "how": "8 prosody-hard narration lines, one clip cloned by every engine, loudness-matched, blind ranked by a listener model with a hidden duplicate as a check; Whisper word errors; ECAPA likeness to the clip",
+   "verdict": "lost: last blind in round 2, least like the cloned voice; needed three Windows fixes",
+   "blind_rank": "6 of 6",
+   "word_errors": "0/152",
+   "likeness": 0.779,
+   "vram_gb": 10.2
+  }
+ },
+ "not_tested": {
+  "fishaudio/s2-pro": "Fish Audio Research License: no commercial use",
+  "BreezeBlue/Breeze-TTS-2": "research and non-commercial licence",
+  "bosonai/higgs-tts-3-4b": "research and non-commercial licence",
+  "IndexTeam/IndexTTS-2.5": "bilibili model licence: commercial use needs written permission",
+  "k2-fsa/OmniVoice": "weights CC-BY-NC",
+  "stepfun-ai/Step-Audio-EditX": "no licence stated for the weights",
+  "microsoft/VibeVoice-1.5B": "research use only per its card; the official code was withdrawn in 2025",
+  "sesame/csm-1b": "needs Llama-3.2-1B (Meta's own licence)",
+  "canopylabs/orpheus-3b-0.1-ft": "built on Llama-3.2-3B (Meta's own licence)",
+  "HumeAI/tada-1b": "Llama 3.2 licence",
+  "mistralai/Voxtral-4B-TTS-2603": "CC-BY-NC",
+  "nineninesix/kani-tts-2-en": "LFM licence",
+  "Supertone/supertonic-3": "OpenRAIL",
+  "tencent/AuK": "needs the Qwen2.5-Omni-3B encoder, licence 'other'",
+  "ResembleAI/chatterbox-turbo": "MIT, but the same Chatterbox clone family the owner rejected (2026-10-30), and archived in 2026-08"
+ }
+}

@@ -69,6 +69,14 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   the default for game voice lines; installs itself on the PC on first use; about 11 s per line on a 3090. Write numbers as words.
   Whisper checks each line like speak.py; misses are said again with a new seed (report.json per line; exit 1 if any still fail).
   `./voice/describe.py LINES.json --check-only DIR [--rounds 4]`: check existing DIR/<id>.wav files, redo only the misses.
+  `./voice/tryvoice.py ENGINE LINES.json --voices VOICES.json --out DIR [--ref CLIP.wav --ref-text T]`: try another open voice
+  engine (voice/engines.json: Qwen3-TTS, VoxCPM2, MOSS-TTS, Fun-CosyVoice3, ZONOS3-Mini; licences checked, weights pinned, one
+  venv each) on the same lines, cloned from a clip, from a description or in a built-in voice; one take per line, same seed,
+  Whisper words, seconds per line and peak graphics memory in DIR/report.json. `--install-only` installs on the test lane
+  first (no GPU). `--listen DIR LINES.json [--gpu]` runs only the Whisper pass over takes made another way (CPU test lane;
+  `--gpu` for more than a few minutes of audio). Windows PC only. config.json `"voice_store"` puts the venvs and weights on
+  a roomy drive (never C:). The same seed gives the same take. Each engine's test results: its `"tested"` entry in
+  engines.json (2026-12-10: Fun-CosyVoice3 cloned a narrator clip best, blind and by Whisper, at 3.7 GB).
 - `python3 tools/model_watch.py --out DIR`: the week's trending new open models on Hugging Face per category (pictures, cutouts, audio, voice, 3D, video, depth) that
   are not ours, not copies, and not barred from commercial use; settings and ruled-out licences in tools/model_watch.json. Candidates for a side-by-side test, not picks.
   Voice recordings are personal: never commit, upload or paste them; they stay in voice/recordings and voice/refs.
