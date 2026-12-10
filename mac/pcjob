@@ -236,7 +236,7 @@ def wake(max_s=120):
 
 def op_heartbeat_age():
     b = ROOT + "/runner.heartbeat"
-    return (f"$b='{RUNNER_DIR}.heartbeat'; if (Test-Path $b) {{ [int]((Get-Date)-(Get-Item $b).LastWriteTime).TotalSeconds }} else {{ -1 }}",
+    return (f"$b='{ROOT}/runner.heartbeat'; if (Test-Path $b) {{ [int]((Get-Date)-(Get-Item $b).LastWriteTime).TotalSeconds }} else {{ -1 }}",
             "b=" + q(b) + '; if [ -e "$b" ]; then echo $(( $(date +%s) - $(' + stat_cmd('"$b"', 'mtime') + ') )); else echo -1; fi')
 
 
@@ -280,7 +280,7 @@ def op_mark_ready(job_id, timeout_s, lane="", vram_gb=None, first=False):
 
 def op_lane_state(lane):
     """'heartbeat_age running queued' for one lane runner, in one call (age -1: it has never run)."""
-    return (f"$b='{RUNNER_DIR}-{lane}.heartbeat'; "
+    return (f"$b='{ROOT}/runner-{lane}.heartbeat'; "
             "$age = if (Test-Path $b) { [int]((Get-Date)-(Get-Item $b).LastWriteTime).TotalSeconds } else { -1 }; "
             f"$r = 0; $n = 0; Get-ChildItem '{JOBS}' -Directory | ForEach-Object {{ " + PS_LANE +
             f"if ($ln -ne '{lane}' -or -not (Test-Path (Join-Path $_.FullName 'ready'))) {{ return }}; "
@@ -298,7 +298,7 @@ SH_LANE = 'ln=; [ -f "$d/lane" ] && ln=$(head -n 1 "$d/lane"); '
 def ps_held(d):
     """PowerShell: a queued job's status JSON, with "held" = its runner's hold ("<since> <why>") while there is one."""
     return (f"$lf='{d}/lane'; $ln = if (Test-Path $lf) {{ ([string](Get-Content $lf -TotalCount 1)).Trim() }} else {{ '' }}; "
-            f"$hf = if ($ln) {{ '{RUNNER_DIR}-' + $ln + '.hold' }} else {{ '{RUNNER_DIR}.hold' }}; "
+            f"$hf = if ($ln) {{ '{ROOT}/runner-' + $ln + '.hold' }} else {{ '{ROOT}/runner.hold' }}; "
             "$h = if (Test-Path $hf) { [string](Get-Content $hf -TotalCount 1) } else { '' }; "
             "if ($h) { @{ state = 'queued'; held = $h } | ConvertTo-Json -Compress } else { '{\"state\":\"queued\"}' }")
 

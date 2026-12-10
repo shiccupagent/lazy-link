@@ -6,8 +6,16 @@ import ctypes, glob, json, os, subprocess, sys, time, urllib.request
 OUT = os.environ["RENDER_OUT"]
 WANT = json.load(open("want.json"))
 ROOT = os.environ["RENDER_ROOT"]
-MODELS = {"qwen": os.path.join(ROOT, "models", "llm", "Qwen3-30B-A3B-Q4_K_M.gguf"),
-          "gptoss": os.path.join(ROOT, "models", "llm", "gpt-oss-20b-MXFP4.gguf")}
+# RENDER_COLD (the runner's where.json env): a second, slower folder for models that are seldom used
+LLM_DIRS = [os.path.join(r, "models", "llm") for r in (ROOT, os.environ.get("RENDER_COLD")) if r]
+
+
+def llm_file(name):
+    return next((os.path.join(d, name) for d in LLM_DIRS if os.path.exists(os.path.join(d, name))),
+                os.path.join(LLM_DIRS[0], name))
+
+
+MODELS = {"qwen": llm_file("Qwen3-30B-A3B-Q4_K_M.gguf"), "gptoss": llm_file("gpt-oss-20b-MXFP4.gguf")}
 PORT = 8191
 WINDOWS = os.name == "nt"
 LLAMA_EXE = "llama-server.exe" if WINDOWS else "llama-server"

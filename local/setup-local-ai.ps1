@@ -43,6 +43,8 @@ $sizes = @{ 'gpt-oss-20b-MXFP4.gguf' = 0; 'Qwen3-30B-A3B-Q4_K_M.gguf' = 0 }
 foreach ($llm in $llms) {
   Step "download $($llm[0])" {
     $dst = Join-Path $Models "llm\$($llm[2])"
+    $cold = if ($env:RENDER_COLD) { Join-Path $env:RENDER_COLD "models\llm\$($llm[2])" } else { $null }
+    if ($cold -and (Test-Path $cold)) { "in the cold folder already: $cold"; return }
     # size from the server (HEAD after redirects), so the check never relies on a typed number
     $len = [long]((& curl.exe -sIL $llm[1] | Select-String -Pattern '^content-length:\s*(\d+)' | Select-Object -Last 1).Matches[0].Groups[1].Value)
     Get-File $llm[1] $dst $len
@@ -50,7 +52,9 @@ foreach ($llm in $llms) {
   Step "bench $($llm[0])" {
     if (-not $bench) { throw 'no llama-bench' }
     # prompt reading (pp512) and writing speed (tg128), all layers on the 3090
-    (& $bench -m (Join-Path $Models "llm\$($llm[2])") -ngl 99 -p 512 -n 128 2>&1 | Select-String '\|' | ForEach-Object { "$_".Trim() }) -join "`n"
+    $benchModel = Join-Path $Models "llm\$($llm[2])"
+    if (-not (Test-Path $benchModel) -and $env:RENDER_COLD) { $benchModel = Join-Path $env:RENDER_COLD "models\llm\$($llm[2])" }
+    (& $bench -m $benchModel -ngl 99 -p 512 -n 128 2>&1 | Select-String '\|' | ForEach-Object { "$_".Trim() }) -join "`n"
   }
 }
 

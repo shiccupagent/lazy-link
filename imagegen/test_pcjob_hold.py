@@ -186,5 +186,24 @@ class ShRunners(unittest.TestCase):
         self.assertEqual(self.bash("linux", f'gpu_hold "{job}"; echo "$GPU_WHY"', mem="24576, 2048").strip(), "")
 
 
+
+class StateFilesInWorkFolder(unittest.TestCase):
+    """The runner writes its heartbeat and hold files in its work folder (Root), not beside runner.ps1. 2026-12-10: with
+    pc_runner_dir on C: and the work folder on M:, pcjob read C:\\render\\runner.heartbeat, called the runner DOWN and
+    refused every send."""
+
+    def test_heartbeat_and_holds_read_from_root(self):
+        pc = load_pcjob()
+        saved = (pc.ROOT, pc.RUNNER_DIR)
+        try:
+            pc.ROOT, pc.RUNNER_DIR = "M:/render", "C:/render/runner"
+            for ps in (pc.op_heartbeat_age()[0], pc.op_lane_state("test")[0], pc.ps_held("D:/render/jobs/x")):
+                self.assertIn("M:/render/runner", ps)
+                self.assertNotIn("C:/render/runner.", ps)
+                self.assertNotIn("C:/render/runner-", ps)
+        finally:
+            pc.ROOT, pc.RUNNER_DIR = saved
+
+
 if __name__ == "__main__":
     unittest.main()

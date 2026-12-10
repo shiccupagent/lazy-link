@@ -36,6 +36,9 @@ the `lazylink` account made (WinError 448), so pcjob's own checks would fail thr
    "env": {"TEMP": "M:/lazylink/tmp/temp", "HF_HOME": "..."}}`, and set config.json `pc_root`, `pc_jobs`, `pc_media` and
    `pc_runner_dir` (the folder the scheduled task starts the runner from) to the same folders. `pcjob push-runner`;
    the runner restarts on the new folders between jobs. Then lift the pause and run one job of each kind.
+   Big models you seldom use can sit on the slower drive: add `"RENDER_COLD": "D:/lazylink"` to `env`. Local AI
+   (`local/pc_job.py`, `local/setup-local-ai.ps1`) then looks in `$RENDER_COLD/models/llm` too, and image models go in
+   config.json `extra_model_folders` (rerun `imagegen.py setup`).
 4. Only then delete the old copy. The scheduled task keeps starting the runner from its old folder (re-registering it
    needs Setup-PC as admin), so leave that runner folder in place.
 
