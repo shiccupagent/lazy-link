@@ -35,8 +35,10 @@ class Ops(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        self.saved = {k: getattr(self.pc, k) for k in ("ROOT", "on_pc", "QUIET", "runner_alive", "lane_state", "OS_NAME")}
+        self.saved = {k: getattr(self.pc, k) for k in ("ROOT", "on_pc", "QUIET", "runner_alive", "lane_state", "OS_NAME", "JOBS", "MEDIA", "RUNNER_DIR")}
         self.pc.ROOT = str(self.tmp)
+        self.pc.JOBS, self.pc.MEDIA, self.pc.RUNNER_DIR = (self.pc.ROOT + "/jobs", self.pc.ROOT + "/media",
+                                                            self.pc.ROOT + "/runner")
         (self.tmp / "jobs" / "j1").mkdir(parents=True)
         (self.tmp / "jobs" / "j1" / "ready").write_text("x")
 

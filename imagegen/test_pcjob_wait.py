@@ -27,8 +27,10 @@ class Snapshot(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        self.saved = {k: getattr(self.pc, k) for k in ("ROOT", "on_pc", "SNAPSHOT", "HOST")}
+        self.saved = {k: getattr(self.pc, k) for k in ("ROOT", "on_pc", "SNAPSHOT", "HOST", "JOBS", "MEDIA", "RUNNER_DIR")}
         self.pc.ROOT = str(self.tmp / "root")
+        self.pc.JOBS, self.pc.MEDIA, self.pc.RUNNER_DIR = (self.pc.ROOT + "/jobs", self.pc.ROOT + "/media",
+                                                            self.pc.ROOT + "/runner")
         self.pc.SNAPSHOT = self.tmp / ".pc-snapshot.json"
 
     def tearDown(self):
@@ -214,6 +216,49 @@ class Wait(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             self.run_wait([{"state": "running"}], [(self.q("running"), "", None)] * 10, max_s=40)
         self.assertIn("gave up waiting after 40s of running", str(e.exception.code))
+
+
+class Folders(unittest.TestCase):
+    """config.json pc_jobs / pc_media / pc_runner_dir: a Windows PC whose jobs and media live on another drive than
+    its work folder (2026-12-09, the Kiln's C: emptied: tools on M:, jobs on D:)."""
+    @classmethod
+    def setUpClass(cls):
+        cls.pc = load_pcjob()
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.saved = {k: getattr(self.pc, k) for k in ("ROOT", "JOBS", "MEDIA", "RUNNER_DIR")}
+        self.pc.ROOT, self.pc.JOBS = str(self.tmp / "root"), str(self.tmp / "big" / "jobs")
+        self.pc.MEDIA, self.pc.RUNNER_DIR = str(self.tmp / "big" / "media"), str(self.tmp / "c" / "runner")
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(self.pc, k, v)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def sh(self, op, *args):
+        return subprocess.run(["bash", "-c", op(*args)[1]], capture_output=True, text=True, check=True).stdout
+
+    def test_every_op_names_the_moved_folders(self):
+        for op, args in ((self.pc.op_status, ("j1",)), (self.pc.op_mkdir_job, ("j1",)), (self.pc.op_snapshot, ()),
+                         (self.pc.op_mark_ready, ("j1", 60)), (self.pc.op_list_jobs, ("",)), (self.pc.op_log, ("j1",)),
+                         (self.pc.op_has_media, ("a.mp4",)), (self.pc.op_mkdir_media, ()), (self.pc.op_mkdir_runner, ()),
+                         (self.pc.op_move_runner, ("runner.ps1",))):
+            for text in op(*args):
+                self.assertNotIn(str(self.tmp / "root" / "jobs"), text, op.__name__)
+                self.assertNotIn(str(self.tmp / "root" / "media"), text, op.__name__)
+                self.assertNotIn(str(self.tmp / "root" / "runner"), text.replace("runner.heartbeat", "").replace(
+                    "runner*.hold", "").replace("runner.hold", ""), op.__name__)
+
+    @SH_ONLY
+    def test_a_job_sent_to_the_moved_jobs_folder_is_seen_there(self):
+        (self.tmp / "root").mkdir()
+        self.sh(self.pc.op_mkdir_job, "j1")
+        self.sh(self.pc.op_mark_ready, "j1", 60)
+        self.assertTrue((self.tmp / "big" / "jobs" / "j1" / "ready").exists())
+        self.assertEqual(json.loads(self.sh(self.pc.op_status, "j1")), {"state": "queued"})
+        snap = self.pc.read_snapshot(self.sh(self.pc.op_snapshot), 1.0)
+        self.assertEqual(snap["jobs"], [{"id": "j1", "state": "queued", "lane": ""}])
 
 
 if __name__ == "__main__":

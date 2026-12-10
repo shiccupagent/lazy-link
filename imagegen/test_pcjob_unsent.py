@@ -28,8 +28,10 @@ class Unsent(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        self.saved = {k: getattr(self.pc, k) for k in ("ROOT", "on_pc", "status")}
+        self.saved = {k: getattr(self.pc, k) for k in ("ROOT", "on_pc", "status", "JOBS", "MEDIA", "RUNNER_DIR")}
         self.pc.ROOT = str(self.tmp)
+        self.pc.JOBS, self.pc.MEDIA, self.pc.RUNNER_DIR = (self.pc.ROOT + "/jobs", self.pc.ROOT + "/media",
+                                                            self.pc.ROOT + "/runner")
         jobs = self.tmp / "jobs"
         made = {
             "j1-done": {"ready": "x", "status.json": json.dumps({"state": "done"})},

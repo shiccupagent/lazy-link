@@ -58,7 +58,7 @@ function Get-Tree([string[]]$Paths) {
 
 # Finished Lazy Link jobs older than 14 days. Queued or running jobs (no status.json, or a live state) are never listed.
 function Get-OldJobDirs {
-    $jobs = Join-Path $Root 'jobs'
+    $jobs = if ($env:RENDER_JOBS) { $env:RENDER_JOBS } else { Join-Path $Root 'jobs' }   # where.json may put them elsewhere
     $old = @()
     if (-not (Test-Path -LiteralPath $jobs)) { return ,$old }
     foreach ($d in @(Get-ChildItem -LiteralPath $jobs -Directory -Force -ErrorAction SilentlyContinue)) {

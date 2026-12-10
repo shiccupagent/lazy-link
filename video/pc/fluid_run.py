@@ -5,7 +5,7 @@ Reads options.json in the job folder (the scene, already resolved by fluid.py) a
   2. the set, the character and its collision mesh (Blender, fluid_blender.py stage "scene")
   3. the liquid: MLS-MPM on the graphics card (fluid_sim.simulate), then its surface per frame (fluid_sim.mesh_all)
   4. the frames: Cycles on the graphics card, denoised (fluid_blender.py stage "render")
-  5. the video: an H.264 MP4 at full size, put in the PC's media store (RENDER_ROOT/media, named like `pcjob put`),
+  5. the video: an H.264 MP4 at full size, put in the PC's media store (RENDER_MEDIA, else RENDER_ROOT/media, named like `pcjob put`),
      plus a small preview MP4, a 5x2 frame sheet and a poster for the small computer.
 With "layout": true it stops after step 2 and renders three stills without liquid (a camera check, about a minute).
 
@@ -106,7 +106,7 @@ def finish_video(opt):
     ffmpeg("-ss", f"{0.4 * F / fps:.3f}", "-i", final, "-frames:v", "1", "-vf", f"scale={pw}:{ph}", "-q:v", "3",
            os.path.join(OUT, "poster.jpg"))
     name = media_name(final, opt["name"])
-    media = os.path.join(ROOT, "media")
+    media = os.environ.get("RENDER_MEDIA") or os.path.join(ROOT, "media")   # the runner's where.json may move it
     os.makedirs(media, exist_ok=True)
     shutil.copyfile(final, os.path.join(media, name + ".part"))
     os.replace(os.path.join(media, name + ".part"), os.path.join(media, name))

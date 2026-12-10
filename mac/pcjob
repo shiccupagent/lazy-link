@@ -76,6 +76,14 @@ def default_user(os_name):
 LINUX, MAC = OS_NAME == "linux", OS_NAME == "mac"
 POSIX = OS_NAME in ("linux", "mac")   # sh job scripts: Linux and Mac share them where the tools agree
 ROOT = CFG.get("pc_root", default_root(OS_NAME))
+# A Windows PC whose work folder moved can keep jobs and the media store on another drive (pc/runner.ps1 reads the
+# same three folders from where.json beside it; the runner stays where its scheduled task starts it). 2026-12-09: the
+# Kiln's C: drive was for Windows only, so tools went to a fast drive and jobs to a big one.
+JOBS = CFG.get("pc_jobs") or ROOT + "/jobs"
+MEDIA = CFG.get("pc_media") or ROOT + "/media"
+RUNNER_DIR = CFG.get("pc_runner_dir") or ROOT + "/runner"
+if POSIX and any(CFG.get(k) for k in ("pc_jobs", "pc_media", "pc_runner_dir")):
+    sys.exit("pcjob: pc_jobs, pc_media and pc_runner_dir in config.json are for a Windows PC only")
 SSH_USER = default_user(OS_NAME)
 q = shlex.quote
 SAFE_ID = re.compile(r"[A-Za-z0-9._-]{1,120}")
@@ -91,11 +99,12 @@ NO_ANSWER = "pcjob: PC command failed (255)"
 
 def set_os(os_name):
     """Switch the target OS (pair --os): the work folder and ssh user follow it."""
-    global OS_NAME, LINUX, MAC, POSIX, ROOT, SSH_USER
+    global OS_NAME, LINUX, MAC, POSIX, ROOT, SSH_USER, JOBS, MEDIA, RUNNER_DIR
     OS_NAME = os_name
     LINUX, MAC, POSIX = os_name == "linux", os_name == "mac", os_name in ("linux", "mac")
     ROOT = default_root(os_name)
     SSH_USER = default_user(os_name)
+    JOBS, MEDIA, RUNNER_DIR = ROOT + "/jobs", ROOT + "/media", ROOT + "/runner"
 
 
 def stat_cmd(path, what):
@@ -227,7 +236,7 @@ def wake(max_s=120):
 
 def op_heartbeat_age():
     b = ROOT + "/runner.heartbeat"
-    return (f"$b='{ROOT}/runner.heartbeat'; if (Test-Path $b) {{ [int]((Get-Date)-(Get-Item $b).LastWriteTime).TotalSeconds }} else {{ -1 }}",
+    return (f"$b='{RUNNER_DIR}.heartbeat'; if (Test-Path $b) {{ [int]((Get-Date)-(Get-Item $b).LastWriteTime).TotalSeconds }} else {{ -1 }}",
             "b=" + q(b) + '; if [ -e "$b" ]; then echo $(( $(date +%s) - $(' + stat_cmd('"$b"', 'mtime') + ') )); else echo -1; fi')
 
 
@@ -236,14 +245,14 @@ def op_status(job_id):
     delete-and-move (pc/runner.ps1 Set-Status), so a read can find it there and then gone: retry for up to 2 s once it
     has been seen (2026-11-30: a web-video job's first status read failed that way and the Mac gave up on a running
     job)."""
-    d = ROOT + "/jobs/" + job_id
-    return (f"$f='{ROOT}/jobs/{job_id}/status.json'; $r=$null; $seen=$false; "
+    d = JOBS + "/" + job_id
+    return (f"$f='{JOBS}/{job_id}/status.json'; $r=$null; $seen=$false; "
             f"for ($i=0; $i -lt 20 -and $null -eq $r; $i++) {{ "
             f"if (Test-Path $f) {{ $seen=$true; try {{ $r=Get-Content $f -Raw -ErrorAction Stop }} catch {{ Start-Sleep -Milliseconds 100 }} }} "
             f"elseif ($seen) {{ Start-Sleep -Milliseconds 100 }} else {{ break }} }}; "
             f"if ($null -ne $r) {{ $r }} elseif ($seen) {{ throw \"status.json of {job_id} would not read for 2 s\" }} "
-            f"elseif (Test-Path '{ROOT}/jobs/{job_id}/cancel') {{ '{{\"state\":\"cancelling\"}}' }} "
-            f"elseif (Test-Path '{ROOT}/jobs/{job_id}/ready') {{ " + ps_held(d) + " } "
+            f"elseif (Test-Path '{JOBS}/{job_id}/cancel') {{ '{{\"state\":\"cancelling\"}}' }} "
+            f"elseif (Test-Path '{JOBS}/{job_id}/ready') {{ " + ps_held(d) + " } "
             f"else {{ '{{\"state\":\"missing\"}}' }}",
             "d=" + q(d) + '; if [ -f "$d/status.json" ]; then cat "$d/status.json"; '
             'elif [ -f "$d/cancel" ]; then echo \'{"state":"cancelling"}\'; '
@@ -251,19 +260,19 @@ def op_status(job_id):
 
 
 def op_mkdir_job(job_id):
-    return (f"New-Item -ItemType Directory -Force '{ROOT}/jobs/{job_id}' | Out-Null",
-            "mkdir -p " + q(ROOT + "/jobs/" + job_id))
+    return (f"New-Item -ItemType Directory -Force '{JOBS}/{job_id}' | Out-Null",
+            "mkdir -p " + q(JOBS + "/" + job_id))
 
 
 def op_mark_ready(job_id, timeout_s, lane="", vram_gb=None, first=False):
     js = json.dumps({"timeout_s": timeout_s, **({"lane": lane} if lane else {}),
                      **({"vram_gb": vram_gb} if vram_gb is not None else {})})
-    d = ROOT + "/jobs/" + job_id
+    d = JOBS + "/" + job_id
     # the lane and first files go before 'ready': the runners pick a job by them the moment 'ready' appears
-    return ((f"Set-Content '{ROOT}/jobs/{job_id}/lane' '{lane}'; " if lane else "") +
-            (f"Set-Content '{ROOT}/jobs/{job_id}/first' x; " if first else "") +
-            f"Set-Content '{ROOT}/jobs/{job_id}/job.json' '{js}'; "
-            f"Set-Content '{ROOT}/jobs/{job_id}/ready' (Get-Date -Format o)",
+    return ((f"Set-Content '{JOBS}/{job_id}/lane' '{lane}'; " if lane else "") +
+            (f"Set-Content '{JOBS}/{job_id}/first' x; " if first else "") +
+            f"Set-Content '{JOBS}/{job_id}/job.json' '{js}'; "
+            f"Set-Content '{JOBS}/{job_id}/ready' (Get-Date -Format o)",
             ("printf '%s\\n' " + q(lane) + " > " + q(d + "/lane") + " && " if lane else "") +
             ("echo x > " + q(d + "/first") + " && " if first else "") +
             "printf '%s\\n' " + q(js) + " > " + q(d + "/job.json") + " && " + iso_now() + " > " + q(d + "/ready"))
@@ -271,9 +280,9 @@ def op_mark_ready(job_id, timeout_s, lane="", vram_gb=None, first=False):
 
 def op_lane_state(lane):
     """'heartbeat_age running queued' for one lane runner, in one call (age -1: it has never run)."""
-    return (f"$b='{ROOT}/runner-{lane}.heartbeat'; "
+    return (f"$b='{RUNNER_DIR}-{lane}.heartbeat'; "
             "$age = if (Test-Path $b) { [int]((Get-Date)-(Get-Item $b).LastWriteTime).TotalSeconds } else { -1 }; "
-            f"$r = 0; $n = 0; Get-ChildItem '{ROOT}/jobs' -Directory | ForEach-Object {{ " + PS_LANE +
+            f"$r = 0; $n = 0; Get-ChildItem '{JOBS}' -Directory | ForEach-Object {{ " + PS_LANE +
             f"if ($ln -ne '{lane}' -or -not (Test-Path (Join-Path $_.FullName 'ready'))) {{ return }}; "
             "$s = Join-Path $_.FullName 'status.json'; "
             "if (Test-Path $s) { if ((Get-Content $s -Raw | ConvertFrom-Json).state -eq 'running') { $r++ } } "
@@ -289,7 +298,7 @@ SH_LANE = 'ln=; [ -f "$d/lane" ] && ln=$(head -n 1 "$d/lane"); '
 def ps_held(d):
     """PowerShell: a queued job's status JSON, with "held" = its runner's hold ("<since> <why>") while there is one."""
     return (f"$lf='{d}/lane'; $ln = if (Test-Path $lf) {{ ([string](Get-Content $lf -TotalCount 1)).Trim() }} else {{ '' }}; "
-            f"$hf = if ($ln) {{ '{ROOT}/runner-' + $ln + '.hold' }} else {{ '{ROOT}/runner.hold' }}; "
+            f"$hf = if ($ln) {{ '{RUNNER_DIR}-' + $ln + '.hold' }} else {{ '{RUNNER_DIR}.hold' }}; "
             "$h = if (Test-Path $hf) { [string](Get-Content $hf -TotalCount 1) } else { '' }; "
             "if ($h) { @{ state = 'queued'; held = $h } | ConvertTo-Json -Compress } else { '{\"state\":\"queued\"}' }")
 
@@ -323,14 +332,14 @@ def op_list_jobs(lane=""):
     """'state id' per job of one lane ('' = the main runner's), oldest first. A folder with no 'ready' file (and no
     status.json or cancel) is 'unsent': its send stopped part way, so no runner will ever take it. op_status calls it
     "missing" and op_busy_jobs skips it; listing it as queued kept a PC awake all night (2026-11-27)."""
-    return (f"Get-ChildItem '{ROOT}/jobs' -Directory | Sort-Object CreationTime | ForEach-Object {{ " + PS_LANE +
+    return (f"Get-ChildItem '{JOBS}' -Directory | Sort-Object CreationTime | ForEach-Object {{ " + PS_LANE +
             f"if ($ln -ne '{lane}') {{ return }}; "
             "$s = Join-Path $_.FullName 'status.json'; "
             "$st = if (Test-Path $s) { (Get-Content $s -Raw | ConvertFrom-Json).state } "
             "elseif (Test-Path (Join-Path $_.FullName 'cancel')) { 'cancelling' } "
             "elseif (Test-Path (Join-Path $_.FullName 'ready')) { 'queued' } else { 'unsent' }; "
             "'{0,-10} {1}' -f $st, $_.Name }",
-            "cd " + q(ROOT + "/jobs") + " 2>/dev/null || exit 0; for d in *; do [ -d \"$d\" ] || continue; "
+            "cd " + q(JOBS) + " 2>/dev/null || exit 0; for d in *; do [ -d \"$d\" ] || continue; "
             + SH_LANE + "[ \"$ln\" = " + q(lane) + " ] || continue; "
             "st=unsent; if [ -f \"$d/status.json\" ]; then st=$(sed -n 's/.*\"state\": *\"\\([a-z]*\\)\".*/\\1/p' \"$d/status.json\"); "
             "elif [ -f \"$d/cancel\" ]; then st=cancelling; elif [ -f \"$d/ready\" ]; then st=queued; fi; "
@@ -338,15 +347,15 @@ def op_list_jobs(lane=""):
 
 
 def op_log(job_id):
-    d = ROOT + "/jobs/" + job_id
-    return (f"Get-Content '{ROOT}/jobs/{job_id}/log.txt' -Tail 40 -ErrorAction SilentlyContinue; '--- err'; "
-            f"Get-Content '{ROOT}/jobs/{job_id}/err.txt' -Tail 20 -ErrorAction SilentlyContinue",
+    d = JOBS + "/" + job_id
+    return (f"Get-Content '{JOBS}/{job_id}/log.txt' -Tail 40 -ErrorAction SilentlyContinue; '--- err'; "
+            f"Get-Content '{JOBS}/{job_id}/err.txt' -Tail 20 -ErrorAction SilentlyContinue",
             "tail -n 40 " + q(d + "/log.txt") + " 2>/dev/null; echo '--- err'; tail -n 20 " + q(d + "/err.txt") + " 2>/dev/null; true")
 
 
 def op_err_tail(job_id):
-    d = ROOT + "/jobs/" + job_id
-    return (f"Get-Content '{ROOT}/jobs/{job_id}/err.txt' -Tail 20 -ErrorAction SilentlyContinue",
+    d = JOBS + "/" + job_id
+    return (f"Get-Content '{JOBS}/{job_id}/err.txt' -Tail 20 -ErrorAction SilentlyContinue",
             "tail -n 20 " + q(d + "/err.txt") + " 2>/dev/null; true")
 
 
@@ -408,28 +417,28 @@ def cmd_secret(a):
 def op_first(job_id):
     """A 'first' file in a queued job's folder: its runner takes it before every job without one (oldest first among
     them). For a deadline, e.g. a film's renders on its last evening; a job that already started is not touched."""
-    d = ROOT + "/jobs/" + job_id
+    d = JOBS + "/" + job_id
     return (f"if (Test-Path '{d}/status.json') {{ 'started already' }} else {{ Set-Content '{d}/first' x; 'first' }}",
             "if [ -f " + q(d + "/status.json") + " ]; then echo 'started already'; else echo x > " + q(d + "/first")
             + " && echo first; fi")
 
 
 def op_cancel(job_id):
-    return (f"Set-Content '{ROOT}/jobs/{job_id}/cancel' x",
-            "echo x > " + q(ROOT + "/jobs/" + job_id + "/cancel"))
+    return (f"Set-Content '{JOBS}/{job_id}/cancel' x",
+            "echo x > " + q(JOBS + "/" + job_id + "/cancel"))
 
 
 def op_mark_fetched(job_id):
     """A 'fetched' file in the job folder: the Mac has the results, so pcjob prune may remove the job later."""
-    return (f"Set-Content '{ROOT}/jobs/{job_id}/fetched' (Get-Date -Format o)",
-            "date > " + q(ROOT + "/jobs/" + job_id + "/fetched"))
+    return (f"Set-Content '{JOBS}/{job_id}/fetched' (Get-Date -Format o)",
+            "date > " + q(JOBS + "/" + job_id + "/fetched"))
 
 
 def op_prune_list():
     """One line per job folder: id, state (status.json's, else cancelling / queued / unsent as in op_list_jobs),
     days since it last changed, bytes, fetched (1/0), recent (1/0: the folder or a file in it changed in the last
     hour, so an unsent folder may still be mid-send)."""
-    return (f"$now = Get-Date; Get-ChildItem '{ROOT}/jobs' -Directory | ForEach-Object {{ "
+    return (f"$now = Get-Date; Get-ChildItem '{JOBS}' -Directory | ForEach-Object {{ "
             "$f = Join-Path $_.FullName 'status.json'; "
             "if (Test-Path $f) { try { $s = (Get-Content $f -Raw | ConvertFrom-Json).state } catch { $s = 'unreadable' }; "
             "$t = (Get-Item $f).LastWriteTime } else { $t = $_.LastWriteTime; "
@@ -442,7 +451,7 @@ def op_prune_list():
             "$hour = $now.AddHours(-1); "
             "$rc = if ($_.LastWriteTime -gt $hour -or @($files | Where-Object { $_.LastWriteTime -gt $hour }).Count) { 1 } else { 0 }; "
             "\"$($_.Name)`t$s`t$([int]($now - $t).TotalDays)`t$b`t$fe`t$rc\" }",
-            "cd " + q(ROOT + "/jobs") + " 2>/dev/null || exit 0; now=$(date +%s); for d in *; do [ -d \"$d\" ] || continue; "
+            "cd " + q(JOBS) + " 2>/dev/null || exit 0; now=$(date +%s); for d in *; do [ -d \"$d\" ] || continue; "
             "st=unsent; [ -f \"$d/ready\" ] && st=queued; [ -f \"$d/cancel\" ] && st=cancelling; "
             "t=$(stat -c %Y \"$d\" 2>/dev/null || stat -f %m \"$d\"); "
             "if [ -f \"$d/status.json\" ]; then st=$(sed -n 's/.*\"state\": *\"\\([a-z]*\\)\".*/\\1/p' \"$d/status.json\" | head -n 1); "
@@ -455,7 +464,7 @@ def op_prune_list():
 def op_remove_job(job_id):
     """Retries for up to 10 s: right after a job ends the runner can still hold its log.txt open
     (2026-12-08: 20261208-120632-compare-film, 'being used by another process')."""
-    d = f"{ROOT}/jobs/{job_id}"
+    d = f"{JOBS}/{job_id}"
     return (f"$p = '{d}'; for ($i = 1; $i -le 6; $i++) {{ if (-not (Test-Path $p)) {{ break }}; "
             f"try {{ Remove-Item $p -Recurse -Force -ErrorAction Stop; break }} "
             f"catch {{ if ($i -eq 6) {{ throw }}; Start-Sleep -Seconds 2 }} }}",
@@ -463,24 +472,24 @@ def op_remove_job(job_id):
 
 
 def op_media_size(name):
-    f = ROOT + "/media/" + name
-    return (f"$f='{ROOT}/media/{name}'; if (Test-Path $f) {{ (Get-Item $f).Length }} else {{ -1 }}",
+    f = MEDIA + "/" + name
+    return (f"$f='{MEDIA}/{name}'; if (Test-Path $f) {{ (Get-Item $f).Length }} else {{ -1 }}",
             "f=" + q(f) + '; if [ -f "$f" ]; then ' + stat_cmd('"$f"', 'size') + '; else echo -1; fi')
 
 
 def op_mkdir_media():
-    return (f"New-Item -ItemType Directory -Force '{ROOT}/media' | Out-Null",
-            "mkdir -p " + q(ROOT + "/media"))
+    return (f"New-Item -ItemType Directory -Force '{MEDIA}' | Out-Null",
+            "mkdir -p " + q(MEDIA))
 
 
 def op_move_media(name):
-    return (f"Move-Item '{ROOT}/media/{name}.part' '{ROOT}/media/{name}' -Force",
-            "mv -f " + q(ROOT + "/media/" + name + ".part") + " " + q(ROOT + "/media/" + name))
+    return (f"Move-Item '{MEDIA}/{name}.part' '{MEDIA}/{name}' -Force",
+            "mv -f " + q(MEDIA + "/" + name + ".part") + " " + q(MEDIA + "/" + name))
 
 
 def op_has_media(name):
-    p = ROOT + "/media/" + name
-    return (f"Test-Path '{ROOT}/media/{name}'",
+    p = MEDIA + "/" + name
+    return (f"Test-Path '{MEDIA}/{name}'",
             "if [ -e " + q(p) + " ]; then echo True; else echo False; fi")
 
 
@@ -506,10 +515,10 @@ def op_in_use():
 
 
 def op_busy_jobs():
-    return (f"@(Get-ChildItem '{ROOT}/jobs' -Directory | Where-Object {{ $s = Join-Path $_.FullName 'status.json'; "
+    return (f"@(Get-ChildItem '{JOBS}' -Directory | Where-Object {{ $s = Join-Path $_.FullName 'status.json'; "
             "(Test-Path (Join-Path $_.FullName 'ready')) -and ((-not (Test-Path $s) -and -not (Test-Path (Join-Path $_.FullName 'cancel'))) "
             "-or ((Test-Path $s) -and (Get-Content $s -Raw | ConvertFrom-Json).state -eq 'running')) }).Count",
-            "n=0; for d in " + q(ROOT + "/jobs") + "/*; do [ -f \"$d/ready\" ] || continue; "
+            "n=0; for d in " + q(JOBS) + "/*; do [ -f \"$d/ready\" ] || continue; "
             "if { [ ! -f \"$d/status.json\" ] && [ ! -f \"$d/cancel\" ]; } || grep -q '\"state\": *\"running\"' \"$d/status.json\" 2>/dev/null; "
             "then n=$((n+1)); fi; done; echo $n")
 
@@ -527,13 +536,13 @@ def op_info():
 
 
 def op_mkdir_runner():
-    return (f"New-Item -ItemType Directory -Force '{ROOT}/runner' | Out-Null",
-            "mkdir -p " + q(ROOT + "/runner"))
+    return (f"New-Item -ItemType Directory -Force '{RUNNER_DIR}' | Out-Null",
+            "mkdir -p " + q(RUNNER_DIR))
 
 
 def op_move_runner(f):
-    return (f"Move-Item '{ROOT}/runner/{f}.new' '{ROOT}/runner/{f}' -Force",
-            "mv -f " + q(ROOT + "/runner/" + f + ".new") + " " + q(ROOT + "/runner/" + f))
+    return (f"Move-Item '{RUNNER_DIR}/{f}.new' '{RUNNER_DIR}/{f}' -Force",
+            "mv -f " + q(RUNNER_DIR + "/" + f + ".new") + " " + q(RUNNER_DIR + "/" + f))
 
 
 # ---- what the Mac does with those ----
@@ -911,7 +920,7 @@ def cmd_run(a):
         size = tar.stat().st_size
         on_pc(op_mkdir_job, job_id)
         print(f"sending {job_id} ({size / 1e6:.1f} MB)")
-        scp(str(tar), f"{HOST}:{ROOT}/jobs/{job_id}/in.tar")
+        scp(str(tar), f"{HOST}:{JOBS}/{job_id}/in.tar")
     on_pc(op_mark_ready, job_id, a.timeout, lane, getattr(a, "vram_gb", None), bool(getattr(a, "first", False)))
     note_sent(job_id, src, a)
     print(job_id)
@@ -983,13 +992,13 @@ WAITING = ("queued", "running", "cancelling")   # cancelling: the runner ends it
 def op_snapshot():
     """Every job folder as 'job<TAB>state<TAB>lane<TAB>id', oldest first (state as op_list_jobs gives it; 'unread'
     when status.json was being replaced), then the holds and the pause as op_holds gives them."""
-    return (f"Get-ChildItem '{ROOT}/jobs' -Directory -ErrorAction SilentlyContinue | Sort-Object CreationTime | ForEach-Object {{ "
+    return (f"Get-ChildItem '{JOBS}' -Directory -ErrorAction SilentlyContinue | Sort-Object CreationTime | ForEach-Object {{ "
             + PS_LANE + "$s = Join-Path $_.FullName 'status.json'; $st = 'unsent'; "
             "if (Test-Path $s) { try { $st = (Get-Content $s -Raw -ErrorAction Stop | ConvertFrom-Json).state } catch { $st = 'unread' } } "
             "elseif (Test-Path (Join-Path $_.FullName 'cancel')) { $st = 'cancelling' } "
             "elseif (Test-Path (Join-Path $_.FullName 'ready')) { $st = 'queued' }; "
             "\"job`t$st`t$ln`t$($_.Name)\" }; " + op_holds()[0],
-            "if cd " + q(ROOT + "/jobs") + " 2>/dev/null; then for d in *; do [ -d \"$d\" ] || continue; " + SH_LANE +
+            "if cd " + q(JOBS) + " 2>/dev/null; then for d in *; do [ -d \"$d\" ] || continue; " + SH_LANE +
             "st=unsent; if [ -f \"$d/status.json\" ]; then st=$(sed -n 's/.*\"state\": *\"\\([a-z]*\\)\".*/\\1/p' \"$d/status.json\"); "
             "elif [ -f \"$d/cancel\" ]; then st=cancelling; elif [ -f \"$d/ready\" ]; then st=queued; fi; "
             "printf 'job\\t%s\\t%s\\t%s\\n' \"$st\" \"$ln\" \"$d\"; done; fi; " + op_holds()[1])
@@ -997,7 +1006,7 @@ def op_snapshot():
 
 def read_snapshot(text, at):
     """op_snapshot's output as {"key", "at", "jobs": [{"id", "state", "lane"}], "holds": {runner: text}, "pause"}."""
-    snap = {"key": f"{HOST} {ROOT}", "at": at, "jobs": [], "holds": {}, "pause": None}
+    snap = {"key": f"{HOST} {ROOT} {JOBS}", "at": at, "jobs": [], "holds": {}, "pause": None}
     for line in text.splitlines():
         f = line.rstrip("\r").split("\t")
         if f[0] == "job" and len(f) == 4:
@@ -1014,7 +1023,7 @@ def read_snapshot(text, at):
 
 def snapshot(max_age):
     """The PC's queue as read_snapshot gives it, read at most max_age s ago; shared by every pcjob on this computer."""
-    key = f"{HOST} {ROOT}"
+    key = f"{HOST} {ROOT} {JOBS}"
 
     def kept():
         try:
@@ -1121,9 +1130,9 @@ def cmd_fetch(a):
     dest = Path(a.dest).expanduser().resolve()
     dest.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
-        scp(f"{HOST}:{ROOT}/jobs/{a.id}/out.tar", f"{td}/out.tar")
+        scp(f"{HOST}:{JOBS}/{a.id}/out.tar", f"{td}/out.tar")
         for f in ("log.txt", "err.txt", "status.json"):
-            subprocess.run(["scp", "-q", "-o", "BatchMode=yes", f"{HOST}:{ROOT}/jobs/{a.id}/{f}", str(dest / f"_{f}")],
+            subprocess.run(["scp", "-q", "-o", "BatchMode=yes", f"{HOST}:{JOBS}/{a.id}/{f}", str(dest / f"_{f}")],
                            capture_output=True)
         with tarfile.open(f"{td}/out.tar") as t:
             try:
@@ -1236,7 +1245,7 @@ def put(path):
     if int(have or -1) != size:
         on_pc(op_mkdir_media)
         print(f"uploading {path.name} ({size / 1e6:.0f} MB)", file=sys.stderr)
-        scp(str(path), f"{HOST}:{ROOT}/media/{name}.part")
+        scp(str(path), f"{HOST}:{MEDIA}/{name}.part")
         on_pc(op_move_media, name)
     return f"media:{name}"
 
@@ -1316,7 +1325,7 @@ def cmd_push_runner(a):
     f = "runner.ps1" if OS_NAME == "windows" else "runner.sh"
     on_pc(op_mkdir_runner)
     # copy then move, so a running runner never sees a half-written file
-    scp(str(REPO / PC_DIR[OS_NAME] / f), f"{HOST}:{ROOT}/runner/{f}.new")
+    scp(str(REPO / PC_DIR[OS_NAME] / f), f"{HOST}:{RUNNER_DIR}/{f}.new")
     on_pc(op_move_runner, f)
     print("runner pushed (a running runner restarts itself on the new copy)")
 

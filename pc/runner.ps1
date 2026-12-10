@@ -8,7 +8,7 @@ A job is a folder C:\lazylink\jobs\<id>\ that the Mac fills (mac/pcjob):
   job.json  {"timeout_s": 3600}
   ready     written last; the runner only picks up folders that have it
 The runner unpacks in.tar into work\, runs job.ps1 there (env RENDER_OUT = the out\ folder,
-RENDER_ROOT = C:\lazylink, FFMPEG and BLENDER when found), keeps the PC awake while it runs, kills
+RENDER_ROOT = C:\lazylink, RENDER_JOBS, RENDER_MEDIA, FFMPEG and BLENDER when found), keeps the PC awake while it runs, kills
 the whole process tree on timeout or when a 'cancel' file appears, then packs out\ into out.tar.
 status.json is the state: queued -> running -> done | failed | timeout | cancelled.
 A job cancelled before it starts goes straight from queued to cancelled (seconds 0, empty out.tar).
@@ -43,7 +43,30 @@ A running job is never stopped by a hold.
 param([ValidatePattern('^[a-z]{0,12}$')][string]$Lane = '')
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path (Split-Path $MyInvocation.MyCommand.Path)
-$Jobs = Join-Path $Root 'jobs'
+# where.json beside this file: the work folder moved to other drives (2026-12-09, the Kiln's C: is for Windows only).
+# {"root": "M:/render", "jobs": "D:/render/jobs", "media": "D:/render/media", "env": {"TEMP": "M:/render/tmp/temp", ...}}
+# The scheduled task still starts this copy; the root, jobs and media folders are there, and every job (and the
+# lane runner) gets the env values. mac/pcjob's config.json names the same folders (pc_root, pc_jobs, pc_media,
+# pc_runner_dir). No junction instead: a process started over ssh refuses one the job account made (WinError 448).
+$Where = Join-Path (Split-Path $MyInvocation.MyCommand.Path) 'where.json'
+$Jobs = $null; $Media = $null
+if (Test-Path $Where) {
+    $w = Get-Content $Where -Raw | ConvertFrom-Json
+    if ($w.root) { $Root = ([string]$w.root).Replace('/', '\') }
+    if ($w.jobs) { $Jobs = ([string]$w.jobs).Replace('/', '\') }
+    if ($w.media) { $Media = ([string]$w.media).Replace('/', '\') }
+    if ($w.env) {
+        foreach ($p in $w.env.PSObject.Properties) {
+            $v = ([string]$p.Value).Replace('/', '\')
+            if ($p.Name -in 'TEMP', 'TMP') { New-Item -ItemType Directory -Force $v | Out-Null }
+            Set-Item "env:$($p.Name)" $v
+        }
+    }
+}
+if (-not $Jobs) { $Jobs = Join-Path $Root 'jobs' }
+if (-not $Media) { $Media = Join-Path $Root 'media' }
+$env:RENDER_JOBS = $Jobs     # pc/tidy.ps1 and video/pc/fluid_run.py read these two
+$env:RENDER_MEDIA = $Media
 $Suffix = if ($Lane) { "-$Lane" } else { '' }
 $Log = Join-Path $Root "runner$Suffix.log"
 $Beat = Join-Path $Root "runner$Suffix.heartbeat"

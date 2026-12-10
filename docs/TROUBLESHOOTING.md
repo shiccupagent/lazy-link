@@ -25,6 +25,20 @@ os error 448, or "uv trampoline failed to spawn Python"). Windows treats an SSH 
 logon and won't follow the folder links that uv's Python install uses. Send work as a job
 (`pcjob run`); the runner is a scheduled task, a normal logon, so it works there.
 
+**Move the work folder to other drives** (C: filling up). No junction or link: a process started over SSH refuses one
+the `lazylink` account made (WinError 448), so pcjob's own checks would fail through it. Instead:
+1. With the runners paused (`pcjob pause`) and no job running, copy the folder (robocopy /E /XJ) to its new home and
+   check file counts and a hash sample. Tools and models want a fast drive; jobs and the media store a big one.
+2. Python venvs and their .exe launchers name their own folder. Moving `C:\lazylink` to `M:\lazylink` keeps every path
+   the same length, so swapping the drive letter byte for byte in pyvenv.cfg, .pth files and Scripts\*.exe keeps them
+   working. Remake the junctions uv's Python installs use (robocopy /XJ skips them) with the new target.
+3. Write `where.json` beside the runner, `{"root": "M:/lazylink", "jobs": "D:/lazylink/jobs", "media": "D:/lazylink/media",
+   "env": {"TEMP": "M:/lazylink/tmp/temp", "HF_HOME": "..."}}`, and set config.json `pc_root`, `pc_jobs`, `pc_media` and
+   `pc_runner_dir` (the folder the scheduled task starts the runner from) to the same folders. `pcjob push-runner`;
+   the runner restarts on the new folders between jobs. Then lift the pause and run one job of each kind.
+4. Only then delete the old copy. The scheduled task keeps starting the runner from its old folder (re-registering it
+   needs Setup-PC as admin), so leave that runner folder in place.
+
 **Quoting PowerShell over SSH breaks.**
 Don't fight it: `pcjob` sends every command as base64 with `-EncodedCommand`.
 
