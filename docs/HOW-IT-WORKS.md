@@ -49,7 +49,7 @@ A scheduled task (the *runner*) runs as `lazylink` from boot, whether or not any
   `LAZY_WARM=0` on the Mac turns it off. Tested by `pc/test-runner-warm.ps1` on the PC.
 - raises itself (and so its jobs) from a scheduled task's Below Normal CPU, Low I/O and Low memory priority to Normal (Windows):
   on 2026-11-21 busy normal-priority tests cut its disk reads from ~5000/s to 35/s, so ComfyUI took 10 min to start and the queue stalled.
-The Mac checks the status every 10 s and fetches the results when it's done.
+The Mac checks the status and fetches the results when it's done. Every waiting `pcjob` on the Mac shares one read of the PC's queue (`.pc-snapshot.json`), looked at every 15 s while a job runs or is next, every 60 s while it waits behind others and every 150 s while the PC holds its queue: on 2026-12-09 twenty waiters each checking every 10 s opened 36 PowerShells on the PC while its owner was using it.
 
 ## 4. Wake-on-LAN and sleep
 The Mac can wake a sleeping PC by sending a *magic packet*: a broadcast on your home network that

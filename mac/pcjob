@@ -35,7 +35,11 @@ Every remote step is a named operation below with two strings: the PowerShell on
 and the sh one (Linux and Mac). pc_os in config.json picks which one runs.
 Settings: config.json beside this repo's README (made by `pcjob pair`; see config.example.json).
 """
-import argparse, base64, hashlib, ipaddress, json, os, re, shlex, socket, subprocess, sys, tarfile, tempfile, time
+import argparse, base64, hashlib, ipaddress, json, os, random, re, shlex, socket, subprocess, sys, tarfile, tempfile, time
+try:
+    import fcntl   # the shared snapshot's lock (this computer is a Mac or Linux)
+except ImportError:
+    fcntl = None
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -967,36 +971,146 @@ def patient(fn, *args):
             time.sleep(15)
 
 
+# A waiting pcjob looks at the PC through one shared snapshot of its queue instead of its own ssh calls: on 2026-12-09
+# about 20 waiters each made 2 ssh logons every 10 s, 36 PowerShells ran on the Kiln at once and its owner, using it,
+# could not open Windows Settings. Now whichever waiter finds the snapshot too old reads the PC once (under a lock) and
+# the others use what it read, so the PC answers about one look per WAIT_EVERY["running"] s however many wait.
+SNAPSHOT = CONFIG.with_name(".pc-snapshot.json")
+WAIT_EVERY = {"running": 15, "next": 20, "queued": 60, "held": 150}   # seconds between looks, by what the job is doing
+WAITING = ("queued", "running", "cancelling")   # cancelling: the runner ends it within seconds
+
+
+def op_snapshot():
+    """Every job folder as 'job<TAB>state<TAB>lane<TAB>id', oldest first (state as op_list_jobs gives it; 'unread'
+    when status.json was being replaced), then the holds and the pause as op_holds gives them."""
+    return (f"Get-ChildItem '{ROOT}/jobs' -Directory -ErrorAction SilentlyContinue | Sort-Object CreationTime | ForEach-Object {{ "
+            + PS_LANE + "$s = Join-Path $_.FullName 'status.json'; $st = 'unsent'; "
+            "if (Test-Path $s) { try { $st = (Get-Content $s -Raw -ErrorAction Stop | ConvertFrom-Json).state } catch { $st = 'unread' } } "
+            "elseif (Test-Path (Join-Path $_.FullName 'cancel')) { $st = 'cancelling' } "
+            "elseif (Test-Path (Join-Path $_.FullName 'ready')) { $st = 'queued' }; "
+            "\"job`t$st`t$ln`t$($_.Name)\" }; " + op_holds()[0],
+            "if cd " + q(ROOT + "/jobs") + " 2>/dev/null; then for d in *; do [ -d \"$d\" ] || continue; " + SH_LANE +
+            "st=unsent; if [ -f \"$d/status.json\" ]; then st=$(sed -n 's/.*\"state\": *\"\\([a-z]*\\)\".*/\\1/p' \"$d/status.json\"); "
+            "elif [ -f \"$d/cancel\" ]; then st=cancelling; elif [ -f \"$d/ready\" ]; then st=queued; fi; "
+            "printf 'job\\t%s\\t%s\\t%s\\n' \"$st\" \"$ln\" \"$d\"; done; fi; " + op_holds()[1])
+
+
+def read_snapshot(text, at):
+    """op_snapshot's output as {"key", "at", "jobs": [{"id", "state", "lane"}], "holds": {runner: text}, "pause"}."""
+    snap = {"key": f"{HOST} {ROOT}", "at": at, "jobs": [], "holds": {}, "pause": None}
+    for line in text.splitlines():
+        f = line.rstrip("\r").split("\t")
+        if f[0] == "job" and len(f) == 4:
+            snap["jobs"].append({"id": f[3], "state": f[1].strip() or "unread", "lane": f[2].strip()})
+        elif f[0] == "pause" and len(f) == 2:
+            try:
+                snap["pause"] = float(f[1])
+            except ValueError:
+                pass
+        elif f[0].startswith("runner") and len(f) >= 2 and "\t".join(f[1:]).strip():
+            snap["holds"][f[0]] = "\t".join(f[1:]).strip()
+    return snap
+
+
+def snapshot(max_age):
+    """The PC's queue as read_snapshot gives it, read at most max_age s ago; shared by every pcjob on this computer."""
+    key = f"{HOST} {ROOT}"
+
+    def kept():
+        try:
+            s = json.loads(SNAPSHOT.read_text())
+        except (OSError, ValueError):
+            return None
+        return s if isinstance(s, dict) and s.get("key") == key and 0 <= time.time() - s.get("at", 0) <= max_age else None
+
+    s = kept()
+    if s:
+        return s
+    with open(SNAPSHOT.with_name(SNAPSHOT.name + ".lock"), "a") as lock:
+        if fcntl:
+            fcntl.flock(lock, fcntl.LOCK_EX)   # released when the file closes, also when this process dies
+        s = kept()   # another waiter may have read the PC while this one waited for the lock
+        if s:
+            return s
+        at = time.time()   # before the read: the snapshot is at least this new
+        s = read_snapshot(on_pc(op_snapshot), at)
+        tmp = SNAPSHOT.with_name(f"{SNAPSHOT.name}.{os.getpid()}")
+        tmp.write_text(json.dumps(s))
+        os.replace(tmp, SNAPSHOT)
+        return s
+
+
+def wait_view(snap, job_id):
+    """(state, jobs ahead in its lane, its runner's hold, paused) for job_id in a snapshot; state None if not listed.
+    Ahead counts as queue_ahead does: queued or running jobs of the same lane listed before it."""
+    me = next((j for j in snap["jobs"] if j["id"] == job_id), None)
+    if me is None:
+        return None, 0, "", False
+    ahead = 0
+    for j in snap["jobs"]:
+        if j is me:
+            break
+        ahead += j["lane"] == me["lane"] and j["state"] in ("queued", "running")
+    hold = snap["holds"].get("runner-" + me["lane"] if me["lane"] else "runner", "")
+    paused = bool(snap.get("pause")) and snap["pause"] > time.time()
+    return me["state"], ahead, hold, paused
+
+
+def wait_every(state, ahead, hold, paused):
+    """Seconds until a waiter looks again: soon while its job runs or is next, rarely while it waits behind others,
+    least while the PC holds its queue (someone is using it)."""
+    if state != "queued":
+        return WAIT_EVERY["running"]
+    if hold or paused:
+        return WAIT_EVERY["held"]
+    return WAIT_EVERY["next"] if ahead == 0 else WAIT_EVERY["queued"]
+
+
 def cmd_wait(a):
     """Waits for a job. --max limits the time it runs; the time it waits in the queue behind other jobs counts
     against --queue-max instead (default QUEUE_MAX), so a job stuck behind a long render is not given up on while
-    it waits its turn (it used to be: the Mac stopped waiting, the job still ran later and nobody fetched it)."""
+    it waits its turn (it used to be: the Mac stopped waiting, the job still ran later and nobody fetched it).
+    It reads the job's own status first and when it ends; in between it looks through the shared snapshot."""
     ids_ok(a.id)
     queue_max = getattr(a, "queue_max", None) or QUEUE_MAX
     started = time.time()
     deadline = started + queue_max
-    last = None
+    last, ran = None, False
+    st = patient(status, a.id)   # a job sent a moment ago may not be in the shared snapshot yet
+    view = None
     while True:
-        st = patient(status, a.id)
-        label = st["state"]
-        if label == "queued":
-            label = f"queued, {patient(queue_ahead, a.id, getattr(a, 'lane', None))} job(s) ahead on the PC"
-            if held_text(st):
-                label += f"; {held_text(st)}"
+        state = "running" if ran and st["state"] == "queued" else st["state"]   # status.json is replaced by delete
+        label = state                                                         # and move; a look between sees 'ready'
+        if state == "queued":
+            if view is None:
+                view = wait_view(patient(snapshot, WAIT_EVERY["next"]), a.id)
+            label = f"queued, {view[1]} job(s) ahead on the PC"
+            hold = held_text(st) or held_text({"held": view[2]})
+            if hold:
+                label += f"; {hold}"
         if label != last:
             print(f"{a.id}: {label}", flush=True)
-            if st["state"] == "running" and (last is None or last.startswith("queued")):
+            if state == "running" and not ran:
                 deadline = time.time() + a.max   # the run limit starts when the job does
+                ran = True
             last = label
-        if st["state"] not in ("queued", "running", "cancelling"):   # cancelling: the runner ends it within seconds
+        if state not in WAITING:
             print(json.dumps(st, indent=1))
-            if st["state"] != "done":
+            if state != "done":
                 print(on_pc(op_err_tail, a.id, check=False))
             return st
         if time.time() > deadline:
-            limit = f"{queue_max}s in the queue" if st["state"] == "queued" else f"{a.max}s of running"
-            sys.exit(f"pcjob: gave up waiting after {limit}; job still {st['state']} on the PC (pcjob status {a.id})")
-        time.sleep(10)
+            limit = f"{queue_max}s in the queue" if state == "queued" else f"{a.max}s of running"
+            sys.exit(f"pcjob: gave up waiting after {limit}; job still {state} on the PC (pcjob status {a.id})")
+        every = wait_every(state, *(view[1:] if view else (0, "", False)))
+        time.sleep(every * random.uniform(0.85, 1.15))
+        snap = patient(snapshot, every)
+        view = wait_view(snap, a.id)
+        if view[0] in WAITING:
+            st = {"state": view[0], **({"held": view[2]} if view[0] == "queued" and view[2] else {})}
+        elif view[0] != "unread":
+            # ended, or not listed (gone, or never fully sent): its own status says which, with the error if any
+            st = patient(status, a.id)
 
 
 def cmd_fetch(a):
