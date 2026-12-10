@@ -7,11 +7,17 @@ import json, os, sys
 import soundfile as sf, torch
 from chatterbox.tts import ChatterboxTTS
 
+def model_dir(rel):
+    """The work folder's copy, else RENDER_COLD's (seldom-used models can live on a slower drive)."""
+    roots = [r for r in (os.environ["RENDER_ROOT"], os.environ.get("RENDER_COLD")) if r]
+    return next((os.path.join(r, rel) for r in roots if os.path.isdir(os.path.join(r, rel))), os.path.join(roots[0], rel))
+
+
 rnd = int(sys.argv[1])
 jobs = json.load(open("sentences.json"))
 todo = set(json.load(open("todo.json"))) if os.path.exists("todo.json") else {j["key"] for j in jobs}
 cfg = json.load(open("chatterbox.json"))
-model = ChatterboxTTS.from_local(os.path.join(os.environ["RENDER_ROOT"], cfg["dir"]), "cuda" if torch.cuda.is_available() else "cpu")
+model = ChatterboxTTS.from_local(model_dir(cfg["dir"]), "cuda" if torch.cuda.is_available() else "cpu")
 os.makedirs("att", exist_ok=True)
 for j in jobs:
     if j["key"] in todo:

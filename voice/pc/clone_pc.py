@@ -6,11 +6,17 @@ import json, os, re, time
 import numpy as np, soundfile as sf, torch
 from chatterbox.tts import ChatterboxTTS
 
+def model_dir(rel):
+    """The work folder's copy, else RENDER_COLD's (seldom-used models can live on a slower drive)."""
+    roots = [r for r in (os.environ["RENDER_ROOT"], os.environ.get("RENDER_COLD")) if r]
+    return next((os.path.join(r, rel) for r in roots if os.path.isdir(os.path.join(r, rel))), os.path.join(roots[0], rel))
+
+
 out = os.environ["RENDER_OUT"]
 asks = json.load(open("asks.json"))
 cfg = json.load(open("chatterbox.json"))
 dev = "cuda" if torch.cuda.is_available() else "cpu"
-model = ChatterboxTTS.from_local(os.path.join(os.environ["RENDER_ROOT"], cfg["dir"]), dev)
+model = ChatterboxTTS.from_local(model_dir(cfg["dir"]), dev)
 gap = np.zeros(int(model.sr * 0.3), dtype=np.float32)
 for v in asks:
     torch.manual_seed(7)

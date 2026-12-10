@@ -25,7 +25,8 @@ import imagegen  # noqa: E402
 PS1 = r"""$ErrorActionPreference = 'Continue'
 $env:HF_HUB_OFFLINE = '1'; $env:HF_HUB_DISABLE_TELEMETRY = '1'
 $c = Get-Content chatterbox.json -Raw | ConvertFrom-Json
-$cb = Join-Path $env:RENDER_ROOT ($c.venv + '\Scripts\python.exe'); $wh = Join-Path $env:RENDER_ROOT 'tools\whisper-venv\Scripts\python.exe'
+$cb = (@($env:RENDER_ROOT, $env:RENDER_COLD) | Where-Object { $_ } | ForEach-Object { Join-Path $_ ($c.venv + '\Scripts\python.exe') } | Where-Object { Test-Path $_ } | Select-Object -First 1); if (-not $cb) { $cb = Join-Path $env:RENDER_ROOT ($c.venv + '\Scripts\python.exe') }  # work folder or RENDER_COLD
+ $wh = Join-Path $env:RENDER_ROOT 'tools\whisper-venv\Scripts\python.exe'
 if (-not (Test-Path $cb)) { 'Chatterbox is not installed: run voice/clone.py --setup'; exit 3 }
 if (-not (Test-Path $wh)) { 'Whisper is not installed: run local/local.py setup'; exit 3 }
 for ($r = 0; $r -lt ROUNDS; $r++) {

@@ -13,6 +13,7 @@ if (-not (Test-Path $uv)) {   # uv comes with `imagegen.py setup`; fetch it here
 }
 $env:UV_PYTHON_INSTALL_DIR = Join-Path $Tools 'python'; $env:UV_CACHE_DIR = Join-Path $env:RENDER_ROOT 'tmp\uv-cache'
 $v = Join-Path $env:RENDER_ROOT $c.venv
+if (-not (Test-Path $v) -and $env:RENDER_COLD -and (Test-Path (Join-Path $env:RENDER_COLD $c.venv))) { $v = Join-Path $env:RENDER_COLD $c.venv }   # moved to the cold drive
 $py = Join-Path $v 'Scripts\python.exe'
 $have = $false; if (Test-Path $py) { & $py -c "import chatterbox" 2>$null; $have = ($LASTEXITCODE -eq 0) }
 if (-not $have) {
@@ -26,6 +27,7 @@ if (-not $have) {
 & $py -c "import torch, importlib.metadata as m; print('chatterbox', m.version('chatterbox-tts'), 'torch', torch.__version__, 'cuda', torch.cuda.is_available())"
 
 $dir = Join-Path $env:RENDER_ROOT $c.dir
+if (-not (Test-Path $dir) -and $env:RENDER_COLD -and (Test-Path (Join-Path $env:RENDER_COLD $c.dir))) { $dir = Join-Path $env:RENDER_COLD $c.dir }
 New-Item -ItemType Directory -Force $dir | Out-Null
 # Already fetched once through Hugging Face's own cache? Its blobs are named by their sha256: copy instead of downloading.
 $blobs = Join-Path $env:RENDER_ROOT ('models\hf\hub\models--' + ($c.repo -replace '/', '--') + '\blobs')
