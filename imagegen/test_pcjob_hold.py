@@ -220,7 +220,7 @@ class OddBytesFromThePC(unittest.TestCase):
             ssh.write_text("#!/bin/sh\nprintf 'caf\\351 ok \\377 done\\n'\n")
             ssh.chmod(0o755)
             pc.QUIET = tmp / "no-quiet-hold"
-            pc.CFG["pc_address"] = "192.0.2.1"   # a paired PC (documentation address; the fake ssh never dials)
+            pc.CFG["pc_address"] = "test-pc"   # a paired PC; the fake ssh never dials it
             os.environ["PATH"] = f"{tmp}{os.pathsep}{saved[1]}"
             for run in (pc.ps, pc.sh):
                 out = run("Get-Content log.txt", check=False)
