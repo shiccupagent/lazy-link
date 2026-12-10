@@ -145,6 +145,8 @@ def ids_ok(job_id):
     return job_id
 
 
+# PC output is read as UTF-8 with bad bytes replaced: a job log with a stray cp1252 or binary byte crashed `pcjob log`
+# (2026-12-10).
 def ps(script, check=True, timeout=120, stdin=None):
     """Run a PowerShell snippet on the PC; -EncodedCommand sidesteps all quoting. stdin: text the snippet reads
     with [Console]::In (how a secret travels: never in the command line, which Windows can log)."""
@@ -153,7 +155,7 @@ def ps(script, check=True, timeout=120, stdin=None):
     try:
         r = subprocess.run(["ssh", "-o", "BatchMode=yes", HOST,
                             f"powershell -NoProfile -NonInteractive -EncodedCommand {enc}"],
-                           capture_output=True, text=True, timeout=timeout, input=stdin)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, input=stdin)
     except subprocess.TimeoutExpired:
         sys.exit(f"{NO_ANSWER}: ssh gave no answer in {timeout} s (Operation timed out)")
     if check and r.returncode != 0:
@@ -166,7 +168,7 @@ def sh(script, check=True, timeout=120, stdin=None):
     need_config()
     try:
         r = subprocess.run(["ssh", "-o", "BatchMode=yes", HOST, script], capture_output=True, text=True,
-                           timeout=timeout, input=stdin)
+                           encoding="utf-8", errors="replace", timeout=timeout, input=stdin)
     except subprocess.TimeoutExpired:
         sys.exit(f"{NO_ANSWER}: ssh gave no answer in {timeout} s (Operation timed out)")
     if check and r.returncode != 0:

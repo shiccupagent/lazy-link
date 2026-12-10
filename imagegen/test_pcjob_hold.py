@@ -205,5 +205,32 @@ class StateFilesInWorkFolder(unittest.TestCase):
             pc.ROOT, pc.RUNNER_DIR = saved
 
 
+
+@SH_ONLY
+class OddBytesFromThePC(unittest.TestCase):
+    """2026-12-10: a job log with bytes that aren't UTF-8 crashed `pcjob log` (UnicodeDecodeError). ps() and sh()
+    read the PC's output with bad bytes replaced."""
+
+    def test_bad_bytes_are_replaced(self):
+        pc = load_pcjob()
+        tmp = Path(tempfile.mkdtemp())
+        saved = (pc.QUIET, os.environ["PATH"], dict(pc.CFG))
+        try:
+            ssh = tmp / "ssh"   # stands in for the PC: prints a log line with a cp1252 byte and a stray 0xff
+            ssh.write_text("#!/bin/sh\nprintf 'caf\\351 ok \\377 done\\n'\n")
+            ssh.chmod(0o755)
+            pc.QUIET = tmp / "no-quiet-hold"
+            pc.CFG["pc_address"] = "192.0.2.1"   # a paired PC (documentation address; the fake ssh never dials)
+            os.environ["PATH"] = f"{tmp}{os.pathsep}{saved[1]}"
+            for run in (pc.ps, pc.sh):
+                out = run("Get-Content log.txt", check=False)
+                self.assertIn("ok", out)
+                self.assertIn("done", out)
+                self.assertIn("\ufffd", out)
+        finally:
+            pc.QUIET, os.environ["PATH"] = saved[:2]
+            pc.CFG.clear(); pc.CFG.update(saved[2])
+            shutil.rmtree(tmp, ignore_errors=True)
+
 if __name__ == "__main__":
     unittest.main()
