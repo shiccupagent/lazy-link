@@ -42,11 +42,10 @@ A running job is never stopped by a hold.
 #>
 param([ValidatePattern('^[a-z]{0,12}$')][string]$Lane = '')
 $ErrorActionPreference = 'Stop'
-# Startup trail (2026-12-12: a restart hung or died before 'runner up' and the task's window is hidden): each start
-# and any error that stops this script go to start.log beside it, kept small.
+# Startup trail (2026-12-12: a restart hung or died before 'runner up' and the task's window is hidden): each start,
+# 'up', and any error that stops this script go to runner-start.log in the work folder, kept small. Only an error
+# before where.json is read lands in start.log beside this file.
 $StartLog = Join-Path (Split-Path $MyInvocation.MyCommand.Path) 'start.log'
-if ((Test-Path $StartLog) -and (Get-Item $StartLog).Length -gt 64KB) { Remove-Item $StartLog -Force }
-Add-Content $StartLog ("{0} start pid {1} lane '{2}' temp {3}" -f (Get-Date -Format s), $PID, $Lane, $env:TEMP)
 trap { Add-Content $StartLog ("{0} pid {1} stopped: {2} (line {3})" -f (Get-Date -Format s), $PID, $_, $_.InvocationInfo.ScriptLineNumber); break }
 $Root = Split-Path (Split-Path $MyInvocation.MyCommand.Path)
 # where.json beside this file: the work folder moved to other drives (2026-12-09, the Kiln's C: is for Windows only).
@@ -69,6 +68,9 @@ if (Test-Path $Where) {
         }
     }
 }
+$StartLog = Join-Path $Root "runner-start.log"
+if ((Test-Path $StartLog) -and (Get-Item $StartLog).Length -gt 64KB) { Remove-Item $StartLog -Force }
+Add-Content $StartLog ("{0} start pid {1} lane '{2}' temp {3}" -f (Get-Date -Format s), $PID, $Lane, $env:TEMP)
 if (-not $Jobs) { $Jobs = Join-Path $Root 'jobs' }
 if (-not $Media) { $Media = Join-Path $Root 'media' }
 $env:RENDER_JOBS = $Jobs     # pc/tidy.ps1 and video/pc/fluid_run.py read these two

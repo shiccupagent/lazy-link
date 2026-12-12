@@ -14,8 +14,9 @@ encrypted and key-only; the warning goes away when Windows updates its OpenSSH.
 **`pcjob` says the runner is DOWN.**
 - Run `Setup-PC.cmd` again; it re-registers the task with a fresh password.
 - The task needs the *Log on as a batch job* right; setup grants it. Some company-managed PCs block that.
-- Look at `start.log` in the runner folder first: one line each time runner.ps1 starts, one when it is up, and the
-  error and line number if it stopped. No new line after a restart means the task never started it.
+- Look at `runner-start.log` in the work folder first: one line each time runner.ps1 starts, one when it is up, and
+  the error and line number if it stopped (an error before where.json is read goes to `start.log` beside runner.ps1).
+  No new line after a restart means the task never started it.
 - The job account may restart its own task without admin: `schtasks /end /tn "\LazyLink\LazyRunner"`, then
   `schtasks /run` with the same name (older installs: `\RenderLink\RenderRunner`). Only when no job is running.
 - A short DOWN after a big job is the runner packing `out.tar`; since 2026-12-12 it keeps its heartbeat while it packs.
@@ -49,7 +50,9 @@ the `lazylink` account made (WinError 448), so pcjob's own checks would fail thr
    A uv venv that won't start over SSH ("uv trampoline failed to spawn Python child process") may still be fine:
    an SSH session can't follow uv's `cpython-3.x-…` junctions on another drive, but runner jobs can. Test it in a job.
 4. Only then delete the old copy. The scheduled task keeps starting the runner from its old folder (re-registering it
-   needs Setup-PC as admin), so leave that runner folder in place.
+   needs Setup-PC as admin), so leave that runner folder in place: runner.ps1, where.json and install-runner.ps1,
+   about 35 KB. It is the one thing left on the old drive; the runner's logs, heartbeats and holds are in the work
+   folder. Don't keep a second runner.ps1 in `<work folder>\runner`: nothing runs it, and people read it as the live one.
 
 **Quoting PowerShell over SSH breaks.**
 Don't fight it: `pcjob` sends every command as base64 with `-EncodedCommand`.
