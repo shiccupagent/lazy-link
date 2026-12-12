@@ -70,7 +70,10 @@ if (Test-Path $Where) {
 }
 $StartLog = Join-Path $Root "runner-start.log"
 if ((Test-Path $StartLog) -and (Get-Item $StartLog).Length -gt 64KB) { Remove-Item $StartLog -Force }
-Add-Content $StartLog ("{0} start pid {1} lane '{2}' temp {3}" -f (Get-Date -Format s), $PID, $Lane, $env:TEMP)
+# Minutes since Windows started (the tick count read unsigned; it wraps after 49.7 days, harmless here): a runner that
+# starts within 15 min of boot tells its interrupted jobs the PC restarted, not just the runner (2026-12-12).
+$UpMin = [math]::Round([BitConverter]::ToUInt32([BitConverter]::GetBytes([Environment]::TickCount), 0) / 60000)
+Add-Content $StartLog ("{0} start pid {1} lane '{2}' temp {3}, {4} min after boot" -f (Get-Date -Format s), $PID, $Lane, $env:TEMP, $UpMin)
 if (-not $Jobs) { $Jobs = Join-Path $Root 'jobs' }
 if (-not $Media) { $Media = Join-Path $Root 'media' }
 $env:RENDER_JOBS = $Jobs     # pc/tidy.ps1 and video/pc/fluid_run.py read these two
@@ -476,6 +479,7 @@ Get-ChildItem $Jobs -Directory | ForEach-Object {
     if ((Test-Path $sf) -and ((Get-Content $sf -Raw | ConvertFrom-Json).state -eq 'running')) {
         $st = @{}; (Get-Content $sf -Raw | ConvertFrom-Json).psobject.Properties | ForEach-Object { $st[$_.Name] = $_.Value }
         $st.state = 'failed'; $st.error = 'runner restarted while this job was running'
+        if ($UpMin -lt 15) { $st.error += ': the PC itself restarted (Windows started about {0:HH:mm})' -f (Get-Date).AddMinutes(-$UpMin) }
         Set-Status $_.FullName $st
     }
 }

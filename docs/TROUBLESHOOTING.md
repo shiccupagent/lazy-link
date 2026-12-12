@@ -20,6 +20,8 @@ encrypted and key-only; the warning goes away when Windows updates its OpenSSH.
 - The job account may restart its own task without admin: `schtasks /end /tn "\LazyLink\LazyRunner"`, then
   `schtasks /run` with the same name (older installs: `\RenderLink\RenderRunner`). Only when no job is running.
 - A short DOWN after a big job is the runner packing `out.tar`; since 2026-12-12 it keeps its heartbeat while it packs.
+- A job left running when the runner starts again is marked failed, never rerun: send it again. If the error goes on
+  with "the PC itself restarted", Windows restarted (an update, a power cut, someone at the PC), not the runner.
 
 **A job fails with an error that is only a warning.**
 PowerShell turns anything a program prints to stderr into an error when `$ErrorActionPreference` is
