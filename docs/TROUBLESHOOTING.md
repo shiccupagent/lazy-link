@@ -14,6 +14,11 @@ encrypted and key-only; the warning goes away when Windows updates its OpenSSH.
 **`pcjob` says the runner is DOWN.**
 - Run `Setup-PC.cmd` again; it re-registers the task with a fresh password.
 - The task needs the *Log on as a batch job* right; setup grants it. Some company-managed PCs block that.
+- Look at `start.log` in the runner folder first: one line each time runner.ps1 starts, one when it is up, and the
+  error and line number if it stopped. No new line after a restart means the task never started it.
+- The job account may restart its own task without admin: `schtasks /end /tn "\LazyLink\LazyRunner"`, then
+  `schtasks /run` with the same name (older installs: `\RenderLink\RenderRunner`). Only when no job is running.
+- A short DOWN after a big job is the runner packing `out.tar`; since 2026-12-12 it keeps its heartbeat while it packs.
 
 **A job fails with an error that is only a warning.**
 PowerShell turns anything a program prints to stderr into an error when `$ErrorActionPreference` is

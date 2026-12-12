@@ -42,6 +42,12 @@ A running job is never stopped by a hold.
 #>
 param([ValidatePattern('^[a-z]{0,12}$')][string]$Lane = '')
 $ErrorActionPreference = 'Stop'
+# Startup trail (2026-12-12: a restart hung or died before 'runner up' and the task's window is hidden): each start
+# and any error that stops this script go to start.log beside it, kept small.
+$StartLog = Join-Path (Split-Path $MyInvocation.MyCommand.Path) 'start.log'
+if ((Test-Path $StartLog) -and (Get-Item $StartLog).Length -gt 64KB) { Remove-Item $StartLog -Force }
+Add-Content $StartLog ("{0} start pid {1} lane '{2}' temp {3}" -f (Get-Date -Format s), $PID, $Lane, $env:TEMP)
+trap { Add-Content $StartLog ("{0} pid {1} stopped: {2} (line {3})" -f (Get-Date -Format s), $PID, $_, $_.InvocationInfo.ScriptLineNumber); break }
 $Root = Split-Path (Split-Path $MyInvocation.MyCommand.Path)
 # where.json beside this file: the work folder moved to other drives (2026-12-09, the Kiln's C: is for Windows only).
 # {"root": "M:/render", "jobs": "D:/render/jobs", "media": "D:/render/media", "env": {"TEMP": "M:/render/tmp/temp", ...}}
@@ -151,6 +157,19 @@ function Invoke-Native {
     $exe, $rest = $args
     & $exe @rest 2>&1 | Out-Null
     return $LASTEXITCODE
+}
+# A native call that can take minutes (packing a big out\ on a slow drive) waits in 2 s steps and keeps this runner's
+# heartbeat fresh meanwhile. 2026-12-12: packing a timed-out web-video job's out.tar took about 4 min in one blocking
+# call; pcjob called the runner DOWN, and at 5 min the lane runners would have stopped themselves.
+function Invoke-NativeBeating {
+    $exe, $rest = $args
+    $psi = New-Object Diagnostics.ProcessStartInfo $exe
+    $psi.Arguments = ($rest | ForEach-Object { $a = [string]$_; if ($a -match '[\s"]' -or $a -eq '') { '"' + $a.TrimEnd('\') + '"' } else { $a } }) -join ' '
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $p = [Diagnostics.Process]::Start($psi)
+    $null = $p.Handle   # keeps the exit code readable
+    while (-not $p.WaitForExit(2000)) { Set-Content $Beat (Get-Date -Format o) }
+    return $p.ExitCode
 }
 function Write-Log($msg) {
     if ((Test-Path $Log) -and (Get-Item $Log).Length -gt 1MB) { Move-Item $Log "$Log.1" -Force }
@@ -431,7 +450,7 @@ function Invoke-Job($dir) {
         # Closing the job object also ends anything job.ps1 left running in the background.
         if ($jobObj -ne [IntPtr]::Zero) { [void][LazyLink.Native]::CloseHandle($jobObj) }
     }
-    if ((Invoke-Native $Tar -cf (Join-Path $dir 'out.tar') -C $out .) -ne 0) { $st.error = "$($st.error) packing out.tar failed".Trim() }
+    if ((Invoke-NativeBeating $Tar -cf (Join-Path $dir 'out.tar') -C $out .) -ne 0) { $st.error = "$($st.error) packing out.tar failed".Trim() }
     $st.state = $end; $st.seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1); $st.ended = Get-Date -Format o
     Set-Status $dir $st
     Write-Log "end $id $end exit=$($st.exit) $($st.seconds)s"
@@ -445,6 +464,7 @@ catch {
     Write-Log "another runner holds runner.lock; pid $PID exits"; Start-Sleep 30; exit 0
 }
 Write-Log "runner up (pid $PID; $script:Prio)"
+Add-Content $StartLog ("{0} pid {1} up" -f (Get-Date -Format s), $PID)
 Remove-Item $HoldFile -Force -ErrorAction SilentlyContinue   # a hold left by the runner before this one
 # A job left 'running' by a crash or reboot is marked failed, never silently rerun. Each runner sweeps only its own
 # lane: a lane runner keeps running its job while the main runner restarts.
