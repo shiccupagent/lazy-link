@@ -22,6 +22,8 @@ encrypted and key-only; the warning goes away when Windows updates its OpenSSH.
 - A short DOWN after a big job is the runner packing `out.tar`; since 2026-12-12 it keeps its heartbeat while it packs.
 - A job left running when the runner starts again is marked failed, never rerun: send it again. If the error goes on
   with "the PC itself restarted", Windows restarted (an update, a power cut, someone at the PC), not the runner.
+  The job account can't read the System event log, but `C:\Windows\SoftwareDistribution\ReportingEvents.log` shows
+  an update installed at that time (2026-12-12: a security update restarted a PC twice in six minutes, mid-day).
 
 **A job fails with an error that is only a warning.**
 PowerShell turns anything a program prints to stderr into an error when `$ErrorActionPreference` is
