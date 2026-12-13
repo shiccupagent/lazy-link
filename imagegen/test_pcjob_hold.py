@@ -15,7 +15,9 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 from test_pcjob_release import REPO, load_pcjob
 
@@ -116,7 +118,7 @@ class Ops(unittest.TestCase):
         self.pc.on_pc = answers
         with contextlib.redirect_stdout(io.StringIO()):
             self.pc.cmd_quiet(argparse.Namespace(until="23:59", pause=True))
-        self.assertEqual([(c[0], c[1]) for c in calls], [("op_pause", False)])   # before the hold, which refuses ssh
+        self.assertEqual([(c[0], c[1]) for c in calls], [("op_pause", True)])   # the hold is set first, then the one ssh
         self.assertAlmostEqual(calls[0][2][0], self.pc.quiet_until().timestamp(), delta=1)
 
         self.pc.QUIET.unlink()
@@ -134,6 +136,125 @@ class Ops(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.pc.cmd_quiet(argparse.Namespace(until="23:59", pause=False))
         self.assertIsNotNone(self.pc.quiet_until())
+
+
+class QuietHoldSetAgain(unittest.TestCase):
+    """2026-12-12: a hold was lifted and set again (quiet off, then quiet 07:00 --pause). A run waiting it out read the
+    hold clear once, sent Wake-on-LAN, then hit the new hold and failed. A waiting run now sends only after the hold
+    stays off for QUIET_CLEAR checks in a row, never wakes the PC while a hold is set, and `quiet --pause` moves a
+    hold with no gap."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pc = load_pcjob()
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        names = ("QUIET", "on_pc", "wake", "runner_alive", "claim_id", "reachable", "magic_packet", "HOLD_BYPASS")
+        self.saved = {k: getattr(self.pc, k) for k in names}
+        self.saved_cfg = dict(self.pc.CFG)
+        self.pc.QUIET = self.tmp / "quiet"
+        self.pc.CFG.update(pc_address="test-pc", pc_mac="00-11-22-33-44-55")   # a paired PC; nothing dials it
+        self.pc.CFG.pop("cheap_only", None)
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(self.pc, k, v)
+        self.pc.CFG.clear(); self.pc.CFG.update(self.saved_cfg)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def hold(self, on):
+        if on:
+            self.pc.write_quiet(datetime.now() + timedelta(hours=1))
+        else:
+            self.pc.QUIET.unlink(missing_ok=True)
+
+    def flapping_sleep(self, states):
+        """time.sleep stand-in: each call sets the hold on or off from states, then off for good."""
+        calls = []
+
+        def sleep(_s):
+            calls.append(_s)
+            self.hold(states[len(calls) - 1] if len(calls) <= len(states) else False)
+        return sleep, calls
+
+    def test_wait_needs_the_hold_off_for_several_checks_in_a_row(self):
+        self.assertFalse(self.pc.wait_quiet_clear())   # no hold: no wait at all
+        self.hold(True)
+        sleep, calls = self.flapping_sleep([False, True, False, True])   # off once, back on, off once, back on
+        with mock.patch.object(self.pc.time, "sleep", sleep), contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(self.pc.wait_quiet_clear())
+        self.assertEqual(len(calls), 4 + self.pc.QUIET_CLEAR)
+
+    def test_run_never_wakes_the_pc_under_a_hold_set_again(self):
+        job = self.tmp / "job"; job.mkdir(); (job / "job.ps1").write_text("'hi'")
+        woke_under = []
+        self.pc.wake = lambda *a: woke_under.append(self.pc.quiet_until())
+        self.pc.runner_alive = lambda: (False, 99)   # ends the run right after the wake, before anything is sent
+        self.pc.claim_id = lambda name: "20261212-232700-test"
+        self.hold(True)
+        sleep, calls = self.flapping_sleep([False, True])   # the 23:27 off/on
+        with mock.patch.object(self.pc.time, "sleep", sleep), mock.patch.dict(os.environ, {"LAZY_CHEAP": "0"}), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as end:
+            self.pc.cmd_run(argparse.Namespace(dir=str(job), name="test", timeout=60, lane=None, vram_gb=None,
+                                               cheap=False, wait=False, fetch=None))
+        self.assertIn("not running", str(end.exception.code))
+        self.assertEqual(woke_under, [None])   # woken once, with no hold set
+        self.assertEqual(len(calls), 2 + self.pc.QUIET_CLEAR)
+
+    def test_run_waits_again_when_a_hold_comes_back_while_it_wakes_the_pc(self):
+        job = self.tmp / "job"; job.mkdir(); (job / "job.ps1").write_text("'hi'")
+        wakes = []
+
+        def wake(*a):
+            wakes.append(1)
+            if len(wakes) == 1:   # a hold set while the first wake ran
+                self.hold(True)
+                sys.exit(75)
+        self.pc.wake = wake
+        self.pc.runner_alive = lambda: (False, 99)
+        self.pc.claim_id = lambda name: "20261212-232700-test"
+        sleep, calls = self.flapping_sleep([])   # the hold goes for good at the next check
+        with mock.patch.object(self.pc.time, "sleep", sleep), mock.patch.dict(os.environ, {"LAZY_CHEAP": "0"}), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as end:
+            self.pc.cmd_run(argparse.Namespace(dir=str(job), name="test", timeout=60, lane=None, vram_gb=None,
+                                               cheap=False, wait=False, fetch=None))
+        self.assertIn("not running", str(end.exception.code))   # waited again, not "exit 75" for the hold
+        self.assertEqual(len(wakes), 2)
+        self.assertEqual(len(calls), self.pc.QUIET_CLEAR)
+
+    def test_wake_stops_sending_packets_once_a_hold_is_set(self):
+        packets = []
+        self.pc.reachable = lambda: False
+
+        def packet():
+            packets.append(1)
+            self.hold(True)
+        self.pc.magic_packet = packet
+        with mock.patch.object(self.pc.time, "sleep", lambda s: None), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as end:
+            self.pc.wake()
+        self.assertEqual(end.exception.code, 75)
+        self.assertEqual(len(packets), 1)
+
+    def test_quiet_pause_under_a_hold_keeps_it_and_makes_its_one_ssh(self):
+        self.hold(True)
+        calls = []
+
+        def on_pc(op, *a, **k):   # like ps(): every ssh checks the hold first
+            self.pc.need_config()
+            calls.append((op.__name__, self.pc.quiet_until() is not None))
+            return "set"
+        self.pc.on_pc = on_pc
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.pc.cmd_quiet(argparse.Namespace(until="23:59", pause=True))
+        self.assertEqual(calls, [("op_pause", True)])
+        self.assertFalse(self.pc.HOLD_BYPASS)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as end:
+            self.pc.need_config()   # every other ssh is still refused
+        self.assertEqual(end.exception.code, 75)
+        self.assertEqual(list(self.tmp.glob("quiet.*")), [])   # no temp file left beside the hold
 
 
 @SH_ONLY

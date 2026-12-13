@@ -12,7 +12,7 @@ imagegen/watch-seen.json
 voice/recordings/
 voice/refs/
 out/
-.quiet-until
+.quiet-until*
 mac/sent/
 .woke-at
 .pc-snapshot.json*

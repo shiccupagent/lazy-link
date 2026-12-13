@@ -104,6 +104,9 @@ class FakePC:
     def quiet_until(self):
         return None   # no `pcjob quiet` hold
 
+    def wait_quiet_clear(self, label="pcjob"):
+        return False   # no hold to wait out
+
     def wake(self):
         self.calls.append("wake")
         return False

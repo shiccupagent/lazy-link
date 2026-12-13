@@ -27,7 +27,8 @@ the Mac sleeping never kills a job.
   pcjob ping | info | wake | sleep | push-runner   (sleep refuses while someone is using the PC)
   pcjob quiet [HH:MM | YYYY-MM-DDTHH:MM | off] [--pause]   leave the PC alone until then (an overnight hibernate):
                                  run waits, every other command that would reach the PC refuses with exit 75.
-                                 Jobs already queued there still start; --pause also pauses the PC's runners (one ssh)
+                                 Jobs already queued there still start; --pause also pauses the PC's runners (one ssh,
+                                 allowed under a hold: never `quiet off` first). A waiting run sends after ~1 min clear
   pcjob pause [HH:MM | YYYY-MM-DDTHH:MM | off]   the PC's runners start no job until then (someone is using the PC);
                                  jobs still go there and wait; a running job goes on. `pcjob list` shows every hold
 
@@ -88,6 +89,9 @@ SSH_USER = default_user(OS_NAME)
 q = shlex.quote
 SAFE_ID = re.compile(r"[A-Za-z0-9._-]{1,120}")
 QUIET = Path(os.environ.get("LAZY_LINK_QUIET", REPO / ".quiet-until"))   # pcjob quiet: one local time, no ssh before it
+QUIET_POLL = 30    # seconds between hold checks while a run waits one out
+QUIET_CLEAR = 3    # a run that waited out a hold sends only after this many clear checks in a row (wait_quiet_clear)
+HOLD_BYPASS = False   # True only around `pcjob quiet --pause`'s own ssh, made under the hold it has just set
 WOKE = REPO / ".woke-at"   # epoch seconds of the last time pcjob woke the PC; a keeper reads it without touching the PC
 LANES = {"test": 900}   # lane -> the most seconds one of its jobs may run (pc/runner.ps1 has the same table)
 QUEUE_MAX = 3 * 3600   # seconds a job may wait in the PC's queue (one job at a time) before wait gives up
@@ -128,10 +132,34 @@ def quiet_until():
     return t if t > datetime.now() else None
 
 
+def write_quiet(t):
+    """Set or move the hold in one step (a temp file, then a rename): a run waiting out the old hold never reads
+    it missing or half written."""
+    tmp = QUIET.with_name(f"{QUIET.name}.{os.getpid()}.new")
+    tmp.write_text(t.isoformat(timespec="minutes") + "\n")
+    os.replace(tmp, QUIET)
+
+
+def wait_quiet_clear(label="pcjob"):
+    """Wait out a `pcjob quiet` hold without touching the PC: False at once when there is none, True after a wait.
+    Once a hold has been seen it must stay off for QUIET_CLEAR checks in a row, QUIET_POLL s apart, before the caller
+    goes on. 2026-12-12: a hold lifted and set again (quiet off, then quiet 07:00 --pause) let a waiting run through
+    on one clear read, and it sent Wake-on-LAN before the new hold stopped it."""
+    t = quiet_until()
+    if not t:
+        return False
+    print(f"{label}: holding until {t:%H:%M} (pcjob quiet), then sending", flush=True)
+    clear = 0
+    while clear < QUIET_CLEAR:
+        time.sleep(QUIET_POLL)
+        clear = 0 if quiet_until() else clear + 1
+    return True
+
+
 def need_config():
     # every ssh, scp and wake goes through here: even a quick check can wake a hibernating PC
     t = quiet_until()
-    if t:
+    if t and not HOLD_BYPASS:
         print(f"pcjob: the PC is left alone until {t:%Y-%m-%d %H:%M} (pcjob quiet; `pcjob quiet off` lifts it). "
               "Try again after that.", file=sys.stderr)
         sys.exit(75)
@@ -222,6 +250,9 @@ def wake(max_s=120):
     print("PC not answering; sending Wake-on-LAN")
     deadline = time.time() + max_s
     while time.time() < deadline:
+        if quiet_until():   # a hold set while we wake it: not one more packet (2026-12-12)
+            print("pcjob: a quiet hold was set while waking the PC; stopped sending Wake-on-LAN", file=sys.stderr)
+            sys.exit(75)
         magic_packet()
         if reachable():
             print("PC is awake")
@@ -894,15 +925,20 @@ def cmd_run(a):
         a.timeout = 3600
     if getattr(a, "vram_gb", None) is not None and not 0 <= a.vram_gb <= 1024:
         sys.exit(f"pcjob: --vram-gb takes 0 (no graphics card) up to the card's size, not {a.vram_gb}")
-    t = quiet_until()
-    if t:
-        print(f"pcjob: holding until {t:%H:%M} (pcjob quiet), then sending", flush=True)
-        while quiet_until():
-            time.sleep(30)
-    wait_for_cheap(getattr(a, "cheap", False))
+    while True:   # never wake or reach the PC under a hold, even one set again a moment after it was lifted
+        wait_quiet_clear()
+        wait_for_cheap(getattr(a, "cheap", False))
+        if quiet_until():   # set during a long wait for cheap power
+            continue
+        try:
+            wake()
+            ok, age = runner_alive()
+        except SystemExit as e:
+            if e.code == 75 and quiet_until():   # a hold set while waking the PC: wait again, never fail for it
+                continue
+            raise
+        break
     job_id = claim_id(name)
-    wake()
-    ok, age = runner_alive()
     if not ok:
         sys.exit(f"pcjob: the PC's job runner is not running (heartbeat age {age}s). "
                  + SETUP_HINT[OS_NAME])
@@ -1357,7 +1393,8 @@ def parse_until(cmd, s):
 def cmd_pause(a):
     """The PC's runners start no job until then (pc/runner.ps1 "Holds"): for a PC someone is using. Jobs still go to
     the PC and wait there; a job that is running goes on. Unlike quiet, this reaches the PC (one ssh), so it refuses
-    during a quiet hold: pause first, then quiet (or quiet --pause)."""
+    during a quiet hold: pause first, then quiet, or `quiet HH:MM --pause`, which also works under a hold (it moves the
+    hold in one step, then makes its one ssh)."""
     if a.until == "off":
         on_pc(op_pause, None)
         print("pause lifted: the PC's runners start jobs again")
@@ -1372,6 +1409,7 @@ def cmd_pause(a):
 
 
 def cmd_quiet(a):
+    global HOLD_BYPASS
     pause = getattr(a, "pause", False)
     if a.until == "off":
         QUIET.unlink(missing_ok=True)
@@ -1382,14 +1420,19 @@ def cmd_quiet(a):
         return
     if a.until:
         t = parse_until("quiet", a.until)
-        if pause:   # before the hold, which refuses every ssh, this one included
+        # The hold first, in one step: it replaces any hold already set with no gap, so `quiet HH:MM --pause` needs
+        # no `quiet off` before it (2026-12-12: off, then on, let a waiting run through to wake the PC).
+        write_quiet(t)
+        if pause:   # this command's one ssh, made under its own hold, which refuses every other
+            HOLD_BYPASS = True
             try:
                 on_pc(op_pause, t.timestamp(), timeout=30)
                 print(f"the PC's runners start no job until {t:%H:%M}")
-            except SystemExit as err:   # the hold still goes on: it is the part that keeps chats off the PC
+            except SystemExit as err:   # the hold still stands: it is the part that keeps chats off the PC
                 print(f"pcjob: could not pause the PC's runners ({err.code}); jobs queued there may still start",
                       file=sys.stderr)
-        QUIET.write_text(t.isoformat(timespec="minutes") + "\n")
+            finally:
+                HOLD_BYPASS = False
     t = quiet_until()
     print(f"PC left alone until {t:%Y-%m-%d %H:%M}: run waits, other PC commands refuse (exit 75)" if t else "no quiet hold")
 

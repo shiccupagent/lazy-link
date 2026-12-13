@@ -101,7 +101,8 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   Never echo, print or pass a secret on a command line; accepting a gated model's terms is the user's step.
 - `./mac/pcjob quiet HH:MM | off`: leave the PC alone until then (an overnight hibernate: any ssh can wake it). `run` waits;
   every other PC command exits 75 without touching the network. Respect a hold someone else set; ask before `quiet off`.
-  Jobs already queued on the PC still start during it; `quiet HH:MM --pause` also pauses the PC's runners (one ssh first).
+  Jobs already queued on the PC still start during it; `quiet HH:MM --pause` also pauses the PC's runners (one ssh, allowed
+  under a hold: never `quiet off` just to add it). A waiting `run` sends after the hold stays off ~1 min.
 - `./mac/pcjob pause HH:MM | off`: someone is using the PC: its runners start no job until then (jobs still go there and
   wait; a running job goes on). Before any GPU job the main runner also checks the card's free memory: a job needs
   `--vram-gb G` free (`pcjob run`; 0 = no GPU), else the whole card less 8 GB, and waits (looked at each minute) while

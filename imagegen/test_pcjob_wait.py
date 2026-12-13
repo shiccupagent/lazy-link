@@ -247,8 +247,10 @@ class Folders(unittest.TestCase):
             for text in op(*args):
                 self.assertNotIn(str(self.tmp / "root" / "jobs"), text, op.__name__)
                 self.assertNotIn(str(self.tmp / "root" / "media"), text, op.__name__)
-                self.assertNotIn(str(self.tmp / "root" / "runner"), text.replace("runner.heartbeat", "").replace(
-                    "runner*.hold", "").replace("runner.hold", ""), op.__name__)
+                # heartbeats and holds (runner.hold, runner-<lane>.hold) live in the work folder; the runner folder is
+                # root/runner/ (2026-12-12: a lane hold, root/runner-' + $ln + '.hold, read as the runner folder)
+                self.assertNotIn(str(self.tmp / "root" / "runner") + "/", text, op.__name__)
+                self.assertNotIn(str(self.tmp / "root" / "runner") + "'", text, op.__name__)
 
     @SH_ONLY
     def test_a_job_sent_to_the_moved_jobs_folder_is_seen_there(self):

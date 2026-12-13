@@ -282,6 +282,8 @@ with exit code 75 ("try later") without touching the network, so not even a quic
 Jobs already waiting on the PC still start during a quiet hold. To stop those too, while you use the PC yourself,
 `./mac/pcjob pause 21:00` tells the PC's job runner to start nothing until then (one quick message to the PC, so set it
 before `quiet`, or use `./mac/pcjob quiet 21:00 --pause` for both). A job that is already running finishes.
+`quiet 21:00 --pause` also works while a hold is on, so never lift a hold just to add the pause: a waiting `run` sends
+only after the hold has stayed off for about a minute, and never wakes the PC while one is set.
 
 On a Windows or Linux PC with an NVIDIA card, the runner also checks the card's free memory before each job. If other
 programs (a game, your own AI model) hold more than about 8 GB, the job waits and is looked at again each minute, so
