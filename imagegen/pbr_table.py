@@ -6,7 +6,8 @@ surface type: Type | Albedo sRGB | Roughness | Metal | Physical extras | Notes |
   python3 imagegen/pbr_table.py MATERIALS.md --check    exit 1 if the file is not what the table makes
 
 Who owns what in pbr_materials.json:
-  - the table: rough_range, albedo, ior, clearcoat, sheen, src, and metal (0 or 1);
+  - the table: rough_range, albedo, ior, clearcoat, sheen, src, basis (measured, derived, engine practice or
+    authored), and metal (0 or 1);
   - the presets themselves: the name, "row" (the table type it follows, or null for a preset with no row yet),
     "var", "detail", "pick" + "pick_why" (one roughness inside the row's range; without it rough is the middle
     of the range, as the engine does for an unauthored material), and metal "edges" (worn ridges on a painted metal).
@@ -69,7 +70,7 @@ def parse_table(text):
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if len(cells) != 7:
             raise ValueError(f"table row with {len(cells)} cells, expected 7: {line[:80]}")
-        kind, albedo, rough, metal, extras = cells[:5]
+        kind, albedo, rough, metal, extras, _, status = cells
         if albedo == "-":
             continue
         row = {}
@@ -88,6 +89,8 @@ def parse_table(text):
         m = re.search(r"sheen " + NUM + " at " + NUM + r", (#[0-9a-fA-F]{6})", extras)
         if m:
             row["sheen"] = {"amount": num(m.group(1)), "roughness": num(m.group(2)), "color": m.group(3)}
+        m = re.search(r"\(([^)]+)\)", status)    # "in use" = measured; "in use (derived|engine practice|authored)"
+        row["basis"] = m.group(1) if m else "measured"
         rows[kind] = row
     if not rows:
         raise ValueError("no table rows found")
@@ -156,6 +159,8 @@ def from_row(name, p, row):
         if key in row:
             q[key] = row[key]
     q["src"] = row["src"]
+    if "basis" in row:
+        q["basis"] = row["basis"]
     return q
 
 

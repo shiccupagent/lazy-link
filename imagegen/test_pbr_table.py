@@ -15,7 +15,7 @@ TABLE = """# PBR materials
 | metal-bare | 180-247 [PB2] | 0.05-0.5 [PB2, MTLX] | 1 [PB2, S1] | - | Iron 192. | in use |
 | metal-painted | 30-240 [LOOK] | 0.3-0.5 [MTLX] | 0 [PB2] | IOR 1.5 [FIL] | Paint. | in use |
 | wood-lacquered | 101-213 [DON14] | 0.2-0.2 [MTLX] | 0 [FILMAT] | IOR 1.5 [FIL]; clearcoat 1 at 0.2 [FILMAT] | Varnish. | in use |
-| skin | 84-238 [S4] | 0.5-0.7 [RES] | 0 [VQ] | IOR 1.4 [S3]; sheen 0.2 at 0.85, #ffe6d5 [RES] | Skin. | in use |
+| skin | 84-238 [S4] | 0.5-0.7 [RES] | 0 [VQ] | IOR 1.4 [S3]; sheen 0.2 at 0.85, #ffe6d5 [RES] | Skin. | in use (authored) |
 | metal-rusty | - | - | - | - | - | waits for its research |
 
 ## Sources
@@ -42,12 +42,13 @@ class Parse(unittest.TestCase):
         rows, sources = pbr_table.parse_table(TABLE)
         self.assertEqual(sorted(rows), ["metal-bare", "metal-painted", "skin", "stone", "wood-lacquered"])
         self.assertEqual(rows["stone"], {"albedo": [42, 189], "rough_range": [0.067, 1], "src": ["PH", "JPL"],
-                                         "metal": 0, "ior": 1.5})
+                                         "metal": 0, "ior": 1.5, "basis": "measured"})
         self.assertEqual(rows["metal-bare"]["metal"], 1)
         self.assertNotIn("ior", rows["metal-bare"])
         self.assertEqual(rows["wood-lacquered"]["clearcoat"], {"amount": 1, "roughness": 0.2})
         self.assertEqual(rows["skin"]["sheen"], {"amount": 0.2, "roughness": 0.85, "color": "#ffe6d5"})
         self.assertIn("polyhaven.com", sources["PH"])
+        self.assertEqual((rows["stone"]["basis"], rows["skin"]["basis"]), ("measured", "authored"))
 
     def test_bad_cell_fails_loudly(self):
         with self.assertRaisesRegex(ValueError, "stone roughness"):

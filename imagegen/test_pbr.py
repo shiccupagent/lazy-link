@@ -152,7 +152,7 @@ class Presets(unittest.TestCase):
     def test_presets_load(self):
         version, presets = pbr.load_presets()
         self.assertEqual(version, 3)
-        self.assertEqual(len(presets), 30)
+        self.assertEqual(len(presets), 40)
         self.assertEqual(presets["steel_painted"]["metal"], "edges")
         self.assertEqual(presets["chrome"]["metal"], 1)
 
