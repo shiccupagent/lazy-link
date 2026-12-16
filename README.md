@@ -111,7 +111,7 @@ They need ffmpeg and `pip3 install numpy scipy pillow` on your small computer.
 ./imagegen/imagegen.py preview out/                                          # 3D turntable pictures (needs Blender on the PC)
 ./imagegen/imagegen.py tile floor.png --out out/                             # seamless copy of a surface picture (no AI; a 2x2 preview shows the seams)
 ./imagegen/imagegen.py bump floor.png --out out/                             # bump maps: a normal map + a height map, so a flat picture looks raised in games and 3D
-./imagegen/imagegen.py pbr floor.png --material wood_lacquer --out out/     # roughness + metal + ORM maps (no AI; presets in imagegen/pbr_materials.json)
+./imagegen/imagegen.py pbr floor.png --material wood_lacquer --out out/     # roughness + metal + ORM maps (no AI; presets in imagegen/pbr_materials.json, from our researched PBR table)
 ./imagegen/imagegen.py shrink out/red-mug__mesh.glb --out out/               # game-size .glb: 512 px JPEG textures instead of PNG
 python3 imagegen/bake.py model.glb --out out/bake/ --mode full               # light map + AO baked on the PC's GPU (Windows PC only, see below)
 ./local/local.py ask-one "Explain Wake-on-LAN in two sentences"
@@ -133,6 +133,7 @@ It and `shrink` need Python libraries on the Mac: `pip3 install numpy scipy pill
 `tile`, `bump` (with `--tile` and `--object`) and `shrink` are new; the PC step of `bump` has not yet run from this repo.
 `pbr` (new) makes roughness and metal maps and one packed ORM (R = ambient occlusion, G = roughness, B = metal) from a surface picture; it uses `<name>_height.png` and `<name>_ao.png` beside the picture when they exist, and `--tile` wraps the maps for seamless pictures. Load the outputs in three.js with NoColorSpace. It needs numpy and Pillow only.
 Fine marks in the picture make it rougher where they are darker; `--detail` (or a preset's `detail`) sets how much, and a negative value makes lighter marks rougher instead (the `ice` preset: whiter skate scratches). A tiled picture needs its own `bump --tile` maps (`<name>_tile_height.png`); the untiled ones don't line up.
+The presets follow a researched table of real-world surface values (roughness ranges, albedo, IOR; each with its sources, in the file's `sources`): a preset's roughness is the middle of its surface's range unless it names a `pick` inside it (chrome takes the polished end). `python3 imagegen/pbr_table.py TABLE.md` rewrites the file from a newer table (`--check` only compares); `clay` and `paint_glossy` have no researched row yet and keep their hand-picked numbers.
 Every `<name>_pbr.json` says `"source": "heuristic"`, and `--model` accepts only `heuristic` for now (a model-made roughness comes in v2 on the PC).
 Or just ask your AI agent in this folder: *"make me 10 coin sounds"*. [AGENTS.md](AGENTS.md) tells it how.
 

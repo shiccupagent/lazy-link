@@ -151,19 +151,19 @@ class TileMode(unittest.TestCase):
 class Presets(unittest.TestCase):
     def test_presets_load(self):
         version, presets = pbr.load_presets()
-        self.assertEqual(version, 2)
-        self.assertEqual(len(presets), 18)
+        self.assertEqual(version, 3)
+        self.assertEqual(len(presets), 30)
         self.assertEqual(presets["steel_painted"]["metal"], "edges")
         self.assertEqual(presets["chrome"]["metal"], 1)
 
     def test_preset_then_overrides(self):
         vals, ver = pbr.resolve("wood_lacquer")
-        self.assertEqual(vals, {"rough": 0.35, "var": 0.15, "metal": 0})
-        self.assertEqual(ver, 1)
+        self.assertEqual(vals, {"rough": 0.2, "var": 0.15, "metal": 0})
+        self.assertEqual(ver, 3)
         vals, _ = pbr.resolve("wood_lacquer", rough=0.5)
         self.assertEqual(vals, {"rough": 0.5, "var": 0.15, "metal": 0})
         vals, _ = pbr.resolve("chrome", rough_var=0.2, metal="edges")
-        self.assertEqual(vals, {"rough": 0.08, "var": 0.2, "metal": "edges"})
+        self.assertEqual(vals, {"rough": 0.05, "var": 0.2, "metal": "edges"})
 
     def test_rough_without_material(self):
         vals, ver = pbr.resolve(None, rough=0.3)
@@ -221,7 +221,7 @@ class Companions(unittest.TestCase):
 
     def test_ice_preset_and_command_line_detail(self):
         vals, ver = pbr.resolve("ice")
-        self.assertEqual((vals["detail"], ver), (-0.7, 2))
+        self.assertEqual((vals["detail"], ver), (-0.7, 3))
         vals, _ = pbr.resolve("ice", detail=-0.3)
         self.assertEqual(vals["detail"], -0.3)
         with self.assertRaises(ValueError):
