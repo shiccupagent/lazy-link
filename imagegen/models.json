@@ -169,6 +169,7 @@
    "url": "https://huggingface.co/Comfy-Org/Pixal3D/resolve/main/vae/trellis_2_shape_vae_bf16.safetensors"
   },
   "moge_2_vitl_normal_fp16.safetensors": {
+   "blocked": "MoGe-2 weights are CC BY-NC-SA 4.0, non-commercial only (microsoft/MoGe README, License). Recipes that load it are refused until a commercial-safe replacement is picked (2026-12-17); research note !WORKING/!Research/commercial-safe-normal-maps.md",
    "dir": "geometry_estimation",
    "size": 661859924,
    "sha256": "cb1a692d03235671e959e81360d7b4d9f44aefadb1f852d6ca6aa17799d5e31f",

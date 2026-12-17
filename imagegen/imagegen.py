@@ -306,6 +306,9 @@ def ask_errors(key, r, asks):
 
 def make(key, asks, out, timeout):
     r = MODELS["recipes"][key]
+    blocked = [f"{f}: {MODELS['files'][f]['blocked']}" for f in r["files"] if MODELS["files"][f].get("blocked")]
+    if blocked:   # a licence stop (models.json files.<name>.blocked): never a silent fallback to another model
+        sys.exit(f"imagegen make {key}: refused, nothing sent. This recipe loads a blocked model:\n  " + "\n  ".join(blocked))
     out = Path(out).expanduser().resolve()
     base = Path(asks).parent
     asks = json.loads(Path(asks).read_text(encoding="utf-8-sig"))

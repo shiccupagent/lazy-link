@@ -123,6 +123,9 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
 - Look at every image you make before you use it (models drift toward famous characters and logos).
   Listen to, or at least measure, sounds before you ship them (new sounds often come out harsh): `imagegen/audio_check.py` measures them.
 - Check a model's licence (`imagegen.py sizes`) before its output goes into something sold.
+  Check the original publisher's licence for the WEIGHTS, not a repack's card (2026-12-17: Comfy-Org/MoGe is tagged MIT,
+  but microsoft/MoGe licenses MoGe-2's weights CC BY-NC-SA 4.0). A file with `"blocked"` in models.json stops every
+  recipe that loads it (`make` refuses before sending); today that is MoGe-2, so `bump`, `make maps` and `make mesh` are off.
 - Anything that needs admin on the PC is one line for the user to paste into an admin PowerShell.
   Never widen the firewall rule or make `lazylink` an administrator.
 - config.json is personal (PC address, network card). Never commit it or paste it anywhere.

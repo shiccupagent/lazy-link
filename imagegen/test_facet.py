@@ -137,10 +137,23 @@ class MakeFacet(unittest.TestCase):
         self.assertTrue(any("makes no 3D model" in e for e in self.ig.ask_errors(
             "music3", self.ig.MODELS["recipes"]["music3"], [{"name": "m", "params": {"prompt": "x"}, "facet": True}])))
 
+    def test_make_refuses_a_recipe_that_loads_a_blocked_model(self):
+        asks = self.d / "asks.json"
+        asks.write_text(json.dumps([{"name": "crate", "image": "crate.png"}]))
+        files = {**self.ig.MODELS["files"]}
+        files[self.r["files"][0]] = {**files[self.r["files"][0]], "blocked": "test licence stop"}
+        with mock.patch.dict(self.ig.MODELS, {"files": files}), \
+                mock.patch.object(self.ig, "send", lambda *a, **k: self.fail("a blocked recipe was sent")), \
+                self.assertRaises(SystemExit) as e:
+            self.ig.make("mesh", asks, self.d / "out", None)
+        self.assertIn("refused, nothing sent", str(e.exception.code))
+        self.assertIn("test licence stop", str(e.exception.code))
+
     def test_make_strips_facet_then_facets_what_comes_back(self):
         asks = self.d / "asks.json"
         asks.write_text(json.dumps([{"name": "crate", "image": "crate.png", "facet": {"colors": 4}},
                                     {"name": "lamp", "image": "lamp.png"}]))
+        for n in ("crate.png", "lamp.png"): (self.d / n).write_bytes(b"png")   # make checks every input picture exists
         out = self.d / "out"
         sent = {}
 
@@ -150,7 +163,9 @@ class MakeFacet(unittest.TestCase):
             textured_glb(o / "crate__mesh.glb"); textured_glb(o / "lamp__mesh.glb")
             (o / "timings.json").write_text(json.dumps({"comfy_boot_s": 1, "runs": [
                 {"ask": "crate", "seconds": 1, "files": 1, "cold": True}, {"ask": "lamp", "seconds": 1, "files": 1, "cold": False}]}))
-        with mock.patch.object(self.ig, "send", fake_send), contextlib.redirect_stdout(io.StringIO()):
+        unblocked = {f: {k: v for k, v in m.items() if k != "blocked"} for f, m in self.ig.MODELS["files"].items()}
+        with mock.patch.dict(self.ig.MODELS, {"files": unblocked}), mock.patch.object(self.ig, "send", fake_send), \
+                contextlib.redirect_stdout(io.StringIO()):
             self.ig.make("mesh", asks, out, None)
         self.assertNotIn("facet", json.dumps(sent["asks"]))
         self.assertTrue((out / "crate__mesh-facet.glb").exists())
