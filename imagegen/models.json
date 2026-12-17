@@ -471,7 +471,7 @@
   "mesh": {
    "version": 1,
    "label": "Pixal3D + TRELLIS.2 (image to textured 3D model)",
-   "licence": "MIT: any commercial use",
+   "licence": "Mixed, NOT cleared for anything sold: Pixal3D (TencentARC), TRELLIS.2 (Microsoft) and BiRefNet are MIT; DINOv3 is under Meta's own DINOv3 License (terms not yet checked); MoGe-2 weights are CC BY-NC-SA 4.0, non-commercial only (found 2026-12-17)",
    "template": "3d_pixal3d_trellis2_image_to_model",
    "files": [
     "pixal3d_int8_convrot.safetensors",
@@ -517,7 +517,7 @@
   "maps": {
    "version": 3,
    "label": "MoGe-2 (picture to normal map + depth)",
-   "licence": "MIT: any commercial use (the model the mesh recipe already ships)",
+   "licence": "CC BY-NC-SA 4.0 weights: NON-COMMERCIAL ONLY (microsoft/MoGe README, License: model weights CC BY-NC-SA 4.0; the Comfy-Org/MoGe repack is tagged MIT, which covers the code, not the weights). Its maps must not go into anything sold (found 2026-12-17)",
    "template": "moge_maps",
    "files": [
     "moge_2_vitl_normal_fp16.safetensors"

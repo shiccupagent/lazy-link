@@ -67,7 +67,7 @@ With neither, `--setup` installs every job that fits your card except `maps`, `v
 | `images` | pictures, transparent cutouts | ComfyUI + PyTorch, the best picture model that fits your card (FLUX 3 klein, Krea 2 Turbo, Z-Image or FLUX.2 klein), BiRefNet HR-matting | 5 GB + 16-21 GB |
 | `sounds` | sound effects, music | Stable Audio 3 (small and/or medium) | 4-14 GB |
 | `3d` | picture to 3D model (.glb) | Pixal3D + TRELLIS.2 | about 15 GB |
-| `maps` | bump maps for game surfaces | MoGe-2 | under 1 GB |
+| `maps` | bump maps for game surfaces | MoGe-2 (weights non-commercial only) | under 1 GB |
 | `video` | short clips: text or picture to video, loops, transparent .webm | Wan 2.2 TI2V 5B | about 18 GB |
 | `text` | chat, speech-to-text | llama.cpp, Qwen3-30B-A3B, gpt-oss-20b, Whisper large-v3 | about 35 GB |
 | `voice` | copy your own voice | Chatterbox + its own PyTorch, the "Record voices" icon | about 6 GB |
