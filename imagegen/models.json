@@ -380,7 +380,7 @@
   "sfx": {
    "version": 1,
    "label": "Stable Audio 3 small SFX",
-   "licence": "Stability AI Community: free while yearly revenue < $1M",
+   "licence": "Stability AI Community: free while yearly revenue < $1M; its text encoder t5gemma (google/t5gemma-b-b-ul2) is under the Gemma Terms of Use (commercial use allowed; follow the Gemma use policy and pass its terms on with any copy of the model)",
    "template": "audio_stable_audio_3_medium",
    "files": [
     "stable_audio_3_small_sfx.safetensors",
@@ -440,7 +440,7 @@
   "audio": {
    "version": 1,
    "label": "Stable Audio 3 medium",
-   "licence": "Stability AI Community: free while yearly revenue < $1M",
+   "licence": "Stability AI Community: free while yearly revenue < $1M; its text encoder t5gemma (google/t5gemma-b-b-ul2) is under the Gemma Terms of Use (commercial use allowed; follow the Gemma use policy and pass its terms on with any copy of the model)",
    "template": "audio_stable_audio_3_medium",
    "files": [
     "stable_audio_3_medium.safetensors",
@@ -472,7 +472,7 @@
   "mesh": {
    "version": 1,
    "label": "Pixal3D + TRELLIS.2 (image to textured 3D model)",
-   "licence": "Mixed, NOT cleared for anything sold: Pixal3D (TencentARC), TRELLIS.2 (Microsoft) and BiRefNet are MIT; DINOv3 is under Meta's own DINOv3 License (terms not yet checked); MoGe-2 weights are CC BY-NC-SA 4.0, non-commercial only (found 2026-12-17)",
+   "licence": "Mixed, NOT cleared for anything sold: Pixal3D (TencentARC), TRELLIS.2 (Microsoft) and BiRefNet are MIT; DINOv3 is under Meta's DINOv3 License (royalty-free, no non-commercial clause; ship a copy of the Agreement with any copy of the model); MoGe-2 weights are CC BY-NC-SA 4.0, non-commercial only (found 2026-12-17)",
    "template": "3d_pixal3d_trellis2_image_to_model",
    "files": [
     "pixal3d_int8_convrot.safetensors",
