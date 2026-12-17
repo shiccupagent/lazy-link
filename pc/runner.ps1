@@ -86,6 +86,7 @@ $Lanes = @{ test = 900 }   # lane -> the most seconds one of its jobs may run
 if ($Lane -and -not $Lanes.ContainsKey($Lane)) { throw "no lane '$Lane'" }
 $Self = $MyInvocation.MyCommand.Path
 $SelfHash = (Get-FileHash $Self).Hash
+$script:SelfTime = (Get-Item $Self).LastWriteTimeUtc   # hashed again only when this moves (the loop runs every 2 s)
 $Ps = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
 $Tar = "$env:WINDIR\System32\tar.exe"
 
@@ -218,8 +219,25 @@ function Watch-Lanes {
         $script:LaneStarted[$l] = Get-Date
     }
 }
-function Skip-Cancelled {
-    foreach ($d in Get-ChildItem $Jobs -Directory) {
+# The job folders still open: not yet ended. A folder with a status.json has ended for good (only pcjob prune/rm
+# removes it, whole), so its name is remembered and it is never looked at again. 2026-12-17: both passes below ran
+# Test-Path on all ~650 folders every 2 s, most of the runners' ~0.26 core all day, and file churn for the virus
+# scanner. The memory is cleared every 10 min, so a removed and re-sent name can never be missed for long.
+$script:Ended = New-Object 'System.Collections.Generic.HashSet[string]'
+$script:EndedSince = Get-Date
+function Get-OpenJobs {
+    if (((Get-Date) - $script:EndedSince).TotalMinutes -ge 10) { $script:Ended.Clear(); $script:EndedSince = Get-Date }
+    $open = New-Object 'System.Collections.Generic.List[System.IO.DirectoryInfo]'
+    foreach ($p in [IO.Directory]::EnumerateDirectories($Jobs)) {
+        $n = [IO.Path]::GetFileName($p)
+        if ($script:Ended.Contains($n)) { continue }
+        if ([IO.File]::Exists((Join-Path $p 'status.json'))) { [void]$script:Ended.Add($n); continue }
+        $open.Add([IO.DirectoryInfo]::new($p))
+    }
+    return ,$open
+}
+function Skip-Cancelled($open) {
+    foreach ($d in $open) {
         $dir = $d.FullName
         if ((Get-Lane $dir) -ne $Lane) { continue }
         if (-not ((Test-Path (Join-Path $dir 'ready')) -and (Test-Path (Join-Path $dir 'cancel')) -and
@@ -435,7 +453,7 @@ function Invoke-Job($dir) {
         $end = 'done'
         while (-not $p.WaitForExit(2000)) {
             Set-Content $Beat (Get-Date -Format o)
-            Skip-Cancelled
+            Skip-Cancelled (Get-OpenJobs)
             Watch-Lanes
             $why = if (Test-Path (Join-Path $dir 'cancel')) { 'cancelled' } elseif ($clock.Elapsed.TotalSeconds -gt $timeout) { 'timeout' }
             if ($why) {
@@ -485,13 +503,18 @@ Get-ChildItem $Jobs -Directory | ForEach-Object {
 }
 while ($true) {
     Set-Content $Beat (Get-Date -Format o)
-    if ((Get-FileHash $Self).Hash -ne $SelfHash) { Stop-Warm 'the runner restarts'; Write-Log 'runner.ps1 changed; restarting'; exit 0 }
+    $t = (Get-Item $Self).LastWriteTimeUtc
+    if ($t -ne $script:SelfTime) {
+        $script:SelfTime = $t
+        if ((Get-FileHash $Self).Hash -ne $SelfHash) { Stop-Warm 'the runner restarts'; Write-Log 'runner.ps1 changed; restarting'; exit 0 }
+    }
     if ($Lane -and (-not (Test-Path $MainBeat) -or ((Get-Date) - (Get-Item $MainBeat).LastWriteTime).TotalSeconds -gt 300)) {
         Write-Log 'the main runner has been quiet for 5 min; exiting'; exit 0
     }
-    Skip-Cancelled
+    $open = Get-OpenJobs
+    Skip-Cancelled $open
     Watch-Lanes
-    $next = Get-ChildItem $Jobs -Directory |
+    $next = $open |
         Where-Object { (Test-Path (Join-Path $_.FullName 'ready')) -and -not (Test-Path (Join-Path $_.FullName 'status.json')) -and
                        (Get-Lane $_.FullName) -eq $Lane } |
         Sort-Object @{ Expression = { -not (Test-Path (Join-Path $_.FullName 'first')) } }, CreationTime | Select-Object -First 1

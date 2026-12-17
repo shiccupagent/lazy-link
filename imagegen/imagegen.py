@@ -323,6 +323,13 @@ def make(key, asks, out, timeout):
         p = x.get("params", {})
         if "fps" in r and "seconds" in p:
             p["length"] = round(float(p.pop("seconds")) * r["fps"] / 4) * 4 + 1
+    pics = []   # an ask's input picture may be any path; the PC gets it as inputs/<name>, a plain relative name
+    for i, x in enumerate(asks):
+        if "image" not in x: continue
+        src, rel = base / x["image"], Path(x["image"])
+        if not src.is_file(): sys.exit(f"imagegen make: nothing sent, {x.get('name', i)}'s picture is missing: {src}")
+        if rel.is_absolute() or ".." in rel.parts: x["image"] = f"{i:03d}-{src.name}"
+        pics.append((src, f"inputs/{x['image']}"))
     with tempfile.TemporaryDirectory() as td:
         a = Path(td) / "asks.json"
         json.dump(asks, open(a, "w"), indent=1)
@@ -330,7 +337,7 @@ def make(key, asks, out, timeout):
                  (HERE / "recipes" / f"{r['template']}.api.json", f"recipes/{r['template']}.api.json")]
         if r.get("fit") == "music":   # exact length and loop-ready on the PC (pc/fit_music.py)
             files.append(HERE / "pc" / "fit_music.py")
-        files += [(base / x["image"], f"inputs/{x['image']}") for x in asks if "image" in x]
+        files += pics
         send(files, RUN_PS1, {"recipe": key}, f"imagegen-{key}", out, timeout, sh=RUN_SH, warm=True)
     t = json.loads((out / "timings.json").read_text(encoding="utf-8-sig"))
     print(f"ComfyUI start {t['comfy_boot_s']} s ({t.get('comfy', 'own')})")
