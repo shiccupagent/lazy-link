@@ -1,26 +1,31 @@
 #!/usr/bin/env python3
-"""bumpmaps.py - bump maps for a surface picture (floor, wall, ground...), the default style ("MoGe-2 shapes + a touch of
-fine detail"): MoGe-2's real shapes (brick faces, mortar, plank seams; run on the PC by
-`imagegen.py make maps`) plus a touch of the picture's own fine detail (grain, pits).
-Needs numpy, scipy and Pillow on the computer that runs it (the Mac side; the PC only runs MoGe-2).
+"""bumpmaps.py - bump maps for a surface picture (floor, wall, ground...), the default style ("model shapes + a touch of
+fine detail"): a normal model's real shapes (brick faces, mortar, plank seams; run on the PC by `imagegen.py make normals`)
+plus a touch of the picture's own fine detail (grain, pits).
+The normal models (2026-12-17, both Apache-2.0, sharing one base model): Comfy Tatami's normal LoRA for surfaces
+(recipe "normals"), Marigold V2 normals for objects and whole scenes (recipe "normals_scene"). Until 2026-12-17 this
+was MoGe-2, whose weights became non-commercial (CC BY-NC-SA 4.0). In a blind test on six game textures Tatami tied the
+plain classic() math and beat Marigold V2 on surfaces (Marigold left broad stripes on carpet).
+Needs numpy, scipy and Pillow on the computer that runs it (the Mac side; the PC only runs the model).
   classic(rgb)        -> height, normal from the picture's light/dark detail (alone it turns colour specks into fake bumps)
-  moge_detail(normal) -> MoGe's normal map with any overall tilt removed (MoGe reads a texture as a camera photo)
-  combo(moge, classic)-> the default style
+  source_detail(normal) -> the model's normal map with any overall tilt removed
+  combo(source, classic)-> the default style
   height_from_normal(n) -> the height map, integrated from the finished normal map (so height, AO and normals agree)
   ambient_occlusion(h) -> darkens the hollows of the height map (cavity), for three.js aoMap
-A tiled texture (imagegen.py tile) gets maps that wrap too: finish_tiled() runs on MoGe's maps of the picture and of
+A tiled texture (imagegen.py tile) gets maps that wrap too: finish_tiled() runs on the model's maps of the picture and of
 the picture moved by half across, down and both (SHIFTS), using each where its own edges are far away.
 Objects and whole scenes (a car sprite, a room painting) use prep_object() + finish_object() (`bump --object`): there the
-broad tilt IS the shape, so MoGe's whole normal is kept.
+broad tilt IS the shape, so the model's whole normal is kept.
 Normal maps are OpenGL (+Y up), as three.js and glTF expect; load them (and AO) with colorSpace = NoColorSpace.
 `imagegen.py bump PICTURE... --out DIR [--tile] [--slope S] [--highpass R]` runs the whole thing: DIR/<name>_normal.png, _height.png and _ao.png."""
 import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter, sobel
 
-VERSION = 3          # bump when the style below changes; models.json "maps" version follows it
+VERSION = 4          # bump when the style below changes; models.json "normals"/"normals_scene" versions follow it
                      # 3: height and AO from the normal map, not MoGe's depth (2026-10-30)
-MOGE_DEPTH = 1.6     # MoGe's shapes made this much deeper
+                     # 4: normals from Comfy Tatami (surfaces) and Marigold V2 (objects), not MoGe-2 (2026-12-17)
+SOURCE_DEPTH = 1.6   # the model's shapes made this much deeper (set for MoGe-2; Tatami's lands within 15% of MoGe's strength on 4 of 6 test materials)
 FINE = 0.45          # share of the picture's fine detail added on top
 CLASSIC_SLOPE = 0.8  # gentle: a stronger slope turns colour specks into fake bumps
 AO_STRENGTH = 1.6   # how dark the deepest hollows get (AO = 1 - this x depth below the local average height)
@@ -60,13 +65,13 @@ def classic(rgb):
     return h, normal_from_height(h, CLASSIC_SLOPE)
 
 
-def moge_detail(n, mode="nearest"):
+def source_detail(n, mode="nearest"):
     n = n - np.dstack([gaussian_filter(n[..., i], 32, mode=mode) for i in range(3)]) + [0, 0, 1]
     return unit(n)
 
 
-def combo(moge_n, classic_n):
-    return unit(moge_n * [MOGE_DEPTH, MOGE_DEPTH, 1] + (classic_n - [0, 0, 1]) * [FINE, FINE, 0])
+def combo(src_n, classic_n):
+    return unit(src_n * [SOURCE_DEPTH, SOURCE_DEPTH, 1] + (classic_n - [0, 0, 1]) * [FINE, FINE, 0])
 
 
 def height_from_normal(n, wrap):
@@ -105,7 +110,7 @@ def highpass_normal(n, radius, mode="nearest"):
     """n with the waves wider than `radius` px taken out (bump --highpass): its slopes (x/z, y/z) minus their Gaussian
     blur (sigma = radius), made back into unit normals. Slopes rather than raw xy, because a slope is the height's own
     derivative: this is exactly a high-pass of the surface, so the height and AO integrated from it agree with it.
-    Grain, seams and edges stay; broad MoGe relief (a varnished floor reading as crumpled foil) goes."""
+    Grain, seams and edges stay; broad model relief (a varnished floor reading as crumpled foil) goes."""
     nz = np.maximum(n[..., 2], 0.2)
     p, q = n[..., 0] / nz, n[..., 1] / nz
     p = p - gaussian_filter(p, radius, mode=mode)
@@ -121,10 +126,10 @@ def steepen(n, target):
     return n if g <= 1 else unit(n * [g, g, 1])
 
 
-def write(cn, moge_n, out_dir, name, mode, slope=None, highpass=None):
+def write(cn, src_n, out_dir, name, mode, slope=None, highpass=None):
     """Returns the normal map's mean slope (before, after --slope). highpass: bump --highpass radius in px, applied
     first, so the height and AO come from the high-passed normal."""
-    n = combo(moge_detail(moge_n, mode), cn)
+    n = combo(source_detail(src_n, mode), cn)
     if highpass:
         n = highpass_normal(n, highpass, mode)
     before = mean_slope(n)
@@ -137,10 +142,10 @@ def write(cn, moge_n, out_dir, name, mode, slope=None, highpass=None):
     return before, mean_slope(n)
 
 
-def finish(picture, moge_normal_png, out_dir, name, slope=None, highpass=None):
+def finish(picture, normal_png, out_dir, name, slope=None, highpass=None):
     """Writes out_dir/<name>_normal.png (the default style), _height.png (integrated from it, detail only) and _ao.png."""
     _, cn = classic(load(picture))
-    return write(cn, load(moge_normal_png) * 2 - 1, out_dir, name, "nearest", slope, highpass)
+    return write(cn, load(normal_png) * 2 - 1, out_dir, name, "nearest", slope, highpass)
 
 
 SHIFTS = {"": (0, 0), "__sx": (0, 1), "__sy": (1, 0), "__sxy": (1, 1)}   # bump --tile: the picture moved by half (rows, columns)
@@ -153,7 +158,7 @@ def shifted(a, sy, sx, back=False):
 
 
 def finish_tiled(picture, maps, out_dir, name, slope=None, highpass=None):
-    """Like finish() for a seamless texture. maps[key] = MoGe's normal png for the picture moved by half as
+    """Like finish() for a seamless texture. maps[key] = the model's normal png for the picture moved by half as
     SHIFTS[key] says: each run is wrong near its own edges, so every spot is taken from the runs where it sits far
     from an edge (weight sin^2 of the position per axis: 1 in the middle, 0 at the edges; the moved run gets cos^2,
     0 where its own edges are). Two runs are not enough: at the middle of the top edge the unmoved run is at its top
@@ -169,13 +174,13 @@ def finish_tiled(picture, maps, out_dir, name, slope=None, highpass=None):
     return write(cn, unit(n_sum), out_dir, name, "wrap", slope, highpass)
 
 
-OBJECT_FINE = 0.25   # objects: share of the classic fine detail on top of MoGe's whole shape (more turns paint grain into blotches)
-OBJECT_MIN = 768     # objects smaller than this (longest side) are scaled up 2-4x first, so MoGe has pixels to read
-GREY = 128           # sprites are laid on mid grey for MoGe; transparent pixels read as neither near nor far
+OBJECT_FINE = 0.25   # objects: share of the classic fine detail on top of the model's whole shape (more turns paint grain into blotches)
+OBJECT_MIN = 768     # objects smaller than this (longest side) are scaled up 2-4x first, so the model has pixels to read
+GREY = 128           # sprites are laid on mid grey for the model; transparent pixels read as neither near nor far
 
 
 def prep_object(picture, out_png, plain=False):
-    """The picture as MoGe should see it: scaled up if small, laid on mid grey, and with plain=True its colours taken
+    """The picture as the model should see it: scaled up if small, laid on mid grey, and with plain=True its colours taken
     out (light and dark kept), so a red door and a white door read as the same shape. Returns the scale used."""
     im = Image.open(picture).convert("RGBA")
     k = int(min(4, max(1, round(OBJECT_MIN / max(im.size)))))
@@ -189,14 +194,14 @@ def prep_object(picture, out_png, plain=False):
     return k
 
 
-def finish_object(picture, prepped_png, moge_normal_png, out_dir, name):
-    """Writes out_dir/<name>_normal.png at the picture's own size: MoGe's whole normal + OBJECT_FINE of the classic
-    detail, with the picture's alpha when it has one. No height or AO: MoGe's depth is relative to each picture and
+def finish_object(picture, prepped_png, normal_png, out_dir, name):
+    """Writes out_dir/<name>_normal.png at the picture's own size: the model's whole normal + OBJECT_FINE of the classic
+    detail, with the picture's alpha when it has one. No height or AO: a model's depth is relative to each picture and
     can't tell sky from wall on a painting."""
     pic = load(prepped_png)
-    moge = Image.open(moge_normal_png).convert("RGB").resize(pic.shape[1::-1], Image.LANCZOS)
+    src_n = Image.open(normal_png).convert("RGB").resize(pic.shape[1::-1], Image.LANCZOS)
     _, cn = classic(pic)
-    n = unit(unit(np.asarray(moge, np.float64) / 255 * 2 - 1) + (cn - [0, 0, 1]) * [OBJECT_FINE, OBJECT_FINE, 0])
+    n = unit(unit(np.asarray(src_n, np.float64) / 255 * 2 - 1) + (cn - [0, 0, 1]) * [OBJECT_FINE, OBJECT_FINE, 0])
     src = Image.open(picture)
     img = Image.fromarray((np.clip(n * 0.5 + 0.5, 0, 1) * 255 + 0.5).astype(np.uint8)).resize(src.size, Image.LANCZOS)
     n = unit(np.asarray(img, np.float64) / 255 * 2 - 1) * 0.5 + 0.5

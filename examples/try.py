@@ -79,15 +79,15 @@ def model3d():
     shutil.copy(cut, d / "lantern.png")
     (d / "mesh.json").write_text(json.dumps([{"name": "lantern", "image": "lantern.png",
                                               "params": {"faces": 40000, "texture": 2048, "seed": 7}}], indent=1))
-    py("imagegen/imagegen.py", "make", "mesh", d / "mesh.json", "--out", d)
-    glb = d / "lantern__mesh.glb"
+    py("imagegen/imagegen.py", "make", "mesh_trellis", d / "mesh.json", "--out", d)
+    glb = d / "lantern__mesh_trellis.glb"
     py("imagegen/imagegen.py", "shrink", glb, "--out", d)
     page = d / "page"
     shutil.rmtree(page, ignore_errors=True)
     shutil.copytree(HERE / "viewer", page)
     shutil.copytree(HERE / "lib", page / "lib")
     shutil.copy(glb, page / "model.glb")
-    shutil.copy(d / "lantern__mesh-small.glb", page / "model-small.glb")
+    shutil.copy(d / "lantern__mesh_trellis-small.glb", page / "model-small.glb")
     mb = lambda f: f"{f.stat().st_size / 1e6:.1f}"
     py("video/webvideo.py", page / "index.html", "--out", d, "--name", "turntable", "--seconds", 8,
        "--query", f"big={mb(page / 'model.glb')}&small={mb(page / 'model-small.glb')}")

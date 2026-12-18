@@ -27,7 +27,7 @@ LOCAL = {"qwen": ("Qwen3-30B-A3B chat", 18.6, 20.0), "gptoss": ("gpt-oss-20b cha
          "whisper": ("Whisper large-v3 speech-to-text", 3.1, 5.0)}   # name, download GB, graphics memory GB to run fast
 # What each job installs (--want); README "What gets installed" says the same in plain words.
 JOBS = {"images": "pictures, plus transparent cutouts", "sounds": "sound effects and music", "3d": "picture to 3D model",
-        "maps": "bump maps for surfaces (normal + depth)", "video": "short video clips (text or picture to video)",
+        "maps": "bump maps for surfaces and scenes (normal maps)", "video": "short video clips (text or picture to video)",
         "text": "chat models and speech-to-text",
         "voice": "copy your own voice (Windows PC)"}
 VOICE_GB = 5.7   # Chatterbox model files 3.2 GB + its own torch 2.5 GB (voice/chatterbox.json)
@@ -68,7 +68,7 @@ def plan(c, want=None):
         rows.append((m["label"], "images", image_need(m), rate(image_need(m), vram, spare), k))
     for k, r in MODELS["recipes"].items():
         if isinstance(r, dict):
-            kind = {"mesh": "3D", "maps": "maps", "video": "video"}.get(k, "sound")
+            kind = {"mesh": "3D", "mesh_trellis": "3D", "maps": "maps", "normals": "maps", "normals_scene": "maps", "video": "video"}.get(k, "sound")
             rows.append((r["label"], kind, recipe_need(r), rate(recipe_need(r), vram, spare), k))
     for k, (label, _, need) in LOCAL.items():
         rows.append((label, "text", need, rate(need, vram, spare), k))
@@ -82,7 +82,7 @@ def plan(c, want=None):
             images = ["klein"]
     if on("sounds"):
         recipes = [k for k in ("sfx", "audio") if ok.get(k) == "fast"] or ([] if ok.get("sfx") == "no" else ["sfx"])
-    recipes += [k for k, j in (("mesh", "3d"), ("maps", "maps"), ("video", "video")) if on(j) and ok.get(k) == "fast"]
+    recipes += [k for k, j in (("mesh_trellis", "3d"), ("normals", "maps"), ("normals_scene", "maps"), ("video", "video")) if on(j) and ok.get(k) == "fast"]
     local = on("text") and ok["whisper"] != "no" and (ok["qwen"] != "no" or ok["gptoss"] != "no")
     voice = on("voice") and bool(gpu.get("vram_gb")) and not gpu.get("unified_memory")
     files = set()

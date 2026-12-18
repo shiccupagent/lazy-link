@@ -1,0 +1,17 @@
+{
+ "1": {"class_type": "LoadImage", "inputs": {"image": "in.png"}},
+ "2": {"class_type": "UNETLoader", "inputs": {"unet_name": "qwen_image_edit_2509_int8_convrot.safetensors", "weight_dtype": "default"}},
+ "3": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["2", 0], "lora_name": "comfy_tatami_normal.safetensors", "strength_model": 1}},
+ "4": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["3", 0], "shift": 1.73, "sampling": "img_to_img_velocity"}},
+ "5": {"class_type": "ConditioningLoader", "inputs": {"conditioning_name": "marigold_v2_normals_conditioning.safetensors"}},
+ "6": {"class_type": "VAELoader", "inputs": {"vae_name": "marigold_v2_normals_vae.safetensors"}},
+ "7": {"class_type": "DisableNoise", "inputs": {}},
+ "8": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+ "9": {"class_type": "BasicGuider", "inputs": {"model": ["4", 0], "conditioning": ["5", 0]}},
+ "10": {"class_type": "ManualSigmas", "inputs": {"sigmas": "0.5, 0"}},
+ "11": {"class_type": "VAEEncode", "inputs": {"pixels": ["1", 0], "vae": ["6", 0]}},
+ "12": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["7", 0], "guider": ["9", 0], "sampler": ["8", 0], "sigmas": ["10", 0], "latent_image": ["11", 0]}},
+ "13": {"class_type": "VAEDecode", "inputs": {"samples": ["12", 0], "vae": ["6", 0]}},
+ "14": {"class_type": "MarigoldV2PostProcess", "inputs": {"image": ["13", 0], "prediction": "normals"}},
+ "15": {"class_type": "SaveImage", "inputs": {"images": ["14", 0], "filename_prefix": "normals/1normal"}}
+}

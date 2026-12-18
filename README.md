@@ -66,8 +66,8 @@ With neither, `--setup` installs every job that fits your card except `maps`, `v
 |---|---|---|---|
 | `images` | pictures, transparent cutouts | ComfyUI + PyTorch, the best picture model that fits your card (FLUX 3 klein, Krea 2 Turbo, Z-Image or FLUX.2 klein), BiRefNet HR-matting | 5 GB + 16-21 GB |
 | `sounds` | sound effects, music | Stable Audio 3 (small and/or medium) | 4-14 GB |
-| `3d` | picture to 3D model (.glb) | Pixal3D + TRELLIS.2 | about 15 GB |
-| `maps` | bump maps for game surfaces | MoGe-2 (weights non-commercial only) | under 1 GB |
+| `3d` | picture to 3D model (.glb) | TRELLIS.2 (MIT) with Meta's DINOv3 image encoder | about 9 GB |
+| `maps` | bump maps for game surfaces and scenes | Comfy Tatami normal + Marigold V2 normals (Apache-2.0) | about 24 GB |
 | `video` | short clips: text or picture to video, loops, transparent .webm | Wan 2.2 TI2V 5B | about 18 GB |
 | `text` | chat, speech-to-text | llama.cpp, Qwen3-30B-A3B, gpt-oss-20b, Whisper large-v3 | about 35 GB |
 | `voice` | copy your own voice | Chatterbox + its own PyTorch, the "Record voices" icon | about 6 GB |
@@ -106,7 +106,7 @@ They need ffmpeg and `pip3 install numpy scipy pillow` on your small computer.
                     # an ask with "refs": ["hero.png"] paints a new picture of what the references show (a new pose, view or
                     # scene, same character and style; FLUX Klein models; see the top of imagegen.py)
 ./imagegen/imagegen.py make audio imagegen/examples/sounds.json --out out/   # sounds / music
-./imagegen/imagegen.py make mesh imagegen/examples/mesh.json --out out/      # picture -> 3D (.glb)
+./imagegen/imagegen.py make mesh_trellis imagegen/examples/mesh.json --out out/ # picture -> 3D (.glb)
 ./imagegen/imagegen.py make video imagegen/examples/video.json --out out/    # short looping clips (.mp4, + transparent .webm)
 ./imagegen/imagegen.py preview out/                                          # 3D turntable pictures (needs Blender on the PC)
 ./imagegen/imagegen.py tile floor.png --out out/                             # seamless copy of a surface picture (no AI; a 2x2 preview shows the seams)
@@ -126,7 +126,7 @@ python3 imagegen/pick_sounds.py out/takes/ --ref liked.wav --dest out/picks/  # 
 python3 imagegen/sheet.py cmp.png asks.json krea2=out/krea2:"Krea 2"         # compare pictures from several models side by side
 python3 imagegen/watch.py                                                    # new open image models worth a test (public Hugging Face pages)
 ```
-`bump` asks the PC's MoGe-2 model for the shapes (the same model as `make mesh`), then does the rest on the Mac. `bump --tile` makes the maps wrap for a seamless picture from `tile`; `bump --object [--plain]` makes a normal map only, for sprites and whole scenes. `bump --highpass R` takes the waves wider than R pixels out of the normal map (it filters the slopes, so the height and AO made from it agree); use it when broad relief looks wrong, for example a varnished floor that reads as crumpled foil. Check first which size the unwanted relief is: on the 1K Buckets court tile, relief wider than 12 px was under 1% of the total. Varnished or coated surfaces (a gym floor, lacquered wood) are smooth: the grain is colour under the coat, not relief. A normal map made from their picture turns that grain into bumps, worse when the texture is drawn larger than life (the Buckets court's planks are about 10x real maple). Use the picture plus the AO there and skip the normal map, or keep it very weak (normalScale about 0.15).
+`bump` asks the PC's normal model for the shapes (Comfy Tatami's for surfaces, Marigold V2's for `--object`; both Apache-2.0), then does the rest on the Mac. `bump --tile` makes the maps wrap for a seamless picture from `tile`; `bump --object [--plain]` makes a normal map only, for sprites and whole scenes. `bump --highpass R` takes the waves wider than R pixels out of the normal map (it filters the slopes, so the height and AO made from it agree); use it when broad relief looks wrong, for example a varnished floor that reads as crumpled foil. Check first which size the unwanted relief is: on the 1K Buckets court tile, relief wider than 12 px was under 1% of the total. Varnished or coated surfaces (a gym floor, lacquered wood) are smooth: the grain is colour under the coat, not relief. A normal map made from their picture turns that grain into bumps, worse when the texture is drawn larger than life (the Buckets court's planks are about 10x real maple). Use the picture plus the AO there and skip the normal map, or keep it very weak (normalScale about 0.15).
 It and `shrink` need Python libraries on the Mac: `pip3 install numpy scipy pillow` (`shrink` needs only Pillow).
 `audio_check` and `pick_sounds` need ffmpeg (`brew install ffmpeg`) and numpy (`audio_check`) or numpy and scipy (`pick_sounds`);
 `sheet` needs Pillow; `watch` needs nothing extra. One install covers all: `pip3 install numpy scipy pillow`.

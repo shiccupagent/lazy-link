@@ -39,7 +39,8 @@
   "loras",
   "background_removal",
   "geometry_estimation",
-  "audio_encoders"
+  "audio_encoders",
+  "embeddings"
  ],
  "cutout": {
   "_doc": "asks with \"cutout\": true also get <name>__<model>-cutout.png (transparent background). BiRefNet HR-matting since 2026-11-10 (owner pick after the bake-off): the same network, size and speed as BiRefNet, trained for soft edges, so hair, fur, glass and smoke keep partial transparency. Version 1 was plain BiRefNet (birefnet.safetensors, still under files).",
@@ -167,6 +168,36 @@
    "size": 1095844024,
    "sha256": "de0cb4949a76c59ee5c091a995a69bcc8c51d5aeda939f0c641a50d2a72341f4",
    "url": "https://huggingface.co/Comfy-Org/Pixal3D/resolve/main/vae/trellis_2_shape_vae_bf16.safetensors"
+  },
+  "qwen_image_edit_2509_int8_convrot.safetensors": {
+   "dir": "diffusion_models",
+   "size": 20499083752,
+   "sha256": "638402843782296122f42f2ff557a63a9535c4fbc3f6978308042c8d0f4012b4",
+   "url": "https://huggingface.co/Comfy-Org/Comfy-Tatami/resolve/a7ebbdc4d2d4374b4823a2b07a563cfc7be071c1/diffusion_models/qwen_image_edit_2509_int8_convrot.safetensors"
+  },
+  "comfy_tatami_normal.safetensors": {
+   "dir": "loras",
+   "size": 1703764632,
+   "sha256": "abf70eb210157341aa0fb68da64f84e589fa51c8a7b2e23bab519998f5e60a67",
+   "url": "https://huggingface.co/Comfy-Org/Comfy-Tatami/resolve/a7ebbdc4d2d4374b4823a2b07a563cfc7be071c1/loras/comfy_tatami_normal.safetensors"
+  },
+  "marigold_v2_normals_vae.safetensors": {
+   "dir": "vae",
+   "size": 253806278,
+   "sha256": "66db6213a47b53e8835df48c9977f06cd74c9a973c6f0ac4d65a725de03add71",
+   "url": "https://huggingface.co/Comfy-Org/Comfy-Tatami/resolve/a7ebbdc4d2d4374b4823a2b07a563cfc7be071c1/vae/marigold_v2_normals_vae.safetensors"
+  },
+  "marigold_v2_normals_conditioning.safetensors": {
+   "dir": "embeddings",
+   "size": 2537592,
+   "sha256": "a0f82526b471482dfb2c2403aa63582f7732241d706f1f5b0daeda88762eeb5f",
+   "url": "https://huggingface.co/Comfy-Org/Comfy-Tatami/resolve/a7ebbdc4d2d4374b4823a2b07a563cfc7be071c1/embeddings/marigold_v2_normals_conditioning.safetensors"
+  },
+  "marigold_v2_normals.safetensors": {
+   "dir": "loras",
+   "size": 1703764632,
+   "sha256": "94a96e203f47797b23a21c6fe0bf169db178342698871f6a95d944537a680135",
+   "url": "https://huggingface.co/Comfy-Org/marigold-v2-0/resolve/c72066eab6d5d3b8d862a29a67b6d8cdc4d63941/loras/marigold_v2_normals.safetensors"
   },
   "moge_2_vitl_normal_fp16.safetensors": {
    "blocked": "MoGe-2 weights are CC BY-NC-SA 4.0, non-commercial only (microsoft/MoGe README, License). Recipes that load it are refused until a commercial-safe replacement is picked (2026-12-17); research note !WORKING/!Research/commercial-safe-normal-maps.md",
@@ -514,6 +545,103 @@
    "_doc": "game-ready defaults: 40k faces, 2048 texture (the template's 700k / 4096 is for film); prompt text = the input picture",
    "min_vram_gb": 16,
    "_min_vram_note": "check.py estimate: 3D needs far more working memory than its files; measured only on a 24 GB card"
+  },
+  "normals": {
+   "version": 4,
+   "label": "Comfy Tatami normal (picture of a surface to normal map)",
+   "licence": "Apache-2.0: Comfy-Org/Comfy-Tatami card (licence apache-2.0), built on Qwen/Qwen-Image-Edit-2509 (Apache-2.0) and the Marigold v2 normals VAE and conditioning from huawei-bayerlab/marigold-v2-0 (Apache-2.0); checked at each publisher 2026-12-17",
+   "template": "tatami_normals",
+   "files": [
+    "qwen_image_edit_2509_int8_convrot.safetensors",
+    "comfy_tatami_normal.safetensors",
+    "marigold_v2_normals_vae.safetensors",
+    "marigold_v2_normals_conditioning.safetensors"
+   ],
+   "params": {},
+   "image": [
+    "1",
+    "image"
+   ],
+   "_doc": "hand-written workflow (recipes/tatami_normals.api.json): Comfy Tatami's normal LoRA alone, one step, as in its template but without SeamlessTiling (not in our pinned ComfyUI; bump --tile merges four half-shifted runs instead). <name>__normals.png = normal map, OpenGL (+Y up). Replaced MoGe-2 for bump on 2026-12-17 (MoGe-2's weights became non-commercial); version follows bumpmaps.VERSION. About 2.5 s a picture on a 3090 once loaded; the base model is 20.5 GB."
+  },
+  "normals_scene": {
+   "version": 4,
+   "label": "Marigold V2 normals (picture of an object or scene to normal map)",
+   "licence": "Apache-2.0: huawei-bayerlab/marigold-v2-0 card (weights Apache License 2.0), repacked for ComfyUI by Comfy-Org/marigold-v2-0, on Qwen/Qwen-Image-Edit-2509 (Apache-2.0); checked at each publisher 2026-12-17",
+   "template": "marigold_normals",
+   "files": [
+    "qwen_image_edit_2509_int8_convrot.safetensors",
+    "marigold_v2_normals.safetensors",
+    "marigold_v2_normals_vae.safetensors",
+    "marigold_v2_normals_conditioning.safetensors"
+   ],
+   "params": {},
+   "image": [
+    "1",
+    "image"
+   ],
+   "_doc": "hand-written workflow (recipes/marigold_normals.api.json): ComfyUI's own blueprint \"Image Normal Estimation (Marigold V2)\" as an API prompt. A general scene normal model, for bump --object (sprites, whole paintings), where the picture's broad tilt is the shape. <name>__normals_scene.png = normal map, OpenGL (+Y up). On flat textures it left broad stripes on carpet in the 2026-12-17 blind test, so surfaces use \"normals\"."
+  },
+  "mesh_trellis": {
+   "version": 1,
+   "label": "TRELLIS.2 (image to textured 3D model, no MoGe-2)",
+   "licence": "Commercial use allowed: TRELLIS.2 (microsoft/TRELLIS.2-4B, MIT; repack Comfy-Org/TRELLIS.2 MIT) and BiRefNet (ZhengPeng7/BiRefNet, MIT); the image encoder dino_v3_L_naf_fp32 = DINOv3 ViT-L under Meta's DINOv3 License (royalty-free, commercial use allowed; ship a copy of the Agreement with any copy of the model and keep its trade-control terms) merged with the NAF upsampler (valeoai/NAF, Apache-2.0); no MoGe-2 and no Pixal3D in the graph; checked at each publisher 2026-12-17",
+   "template": "3d_pixal3d_trellis2_image_to_model",
+   "files": [
+    "trellis_2_int8_convrot.safetensors",
+    "trellis_2_shape_vae_bf16.safetensors",
+    "trellis_2_texture_vae_bf16.safetensors",
+    "dino_v3_L_naf_fp32.safetensors",
+    "birefnet.safetensors"
+   ],
+   "params": {
+    "faces": [
+     "186",
+     "target_face_count"
+    ],
+    "texture": [
+     "288",
+     "value"
+    ],
+    "seed": [
+     "3",
+     "seed"
+    ]
+   },
+   "fixed": {
+    "faces": 40000,
+    "texture": 2048,
+    "322.filename_prefix": "3d/mesh",
+    "314.on_false": [
+     "299",
+     0
+    ],
+    "315.on_false": [
+     "299",
+     1
+    ],
+    "318.on_false": [
+     "40",
+     0
+    ]
+   },
+   "limits": {
+    "faces": [
+     1000,
+     700000
+    ],
+    "texture": [
+     256,
+     4096
+    ]
+   },
+   "image": [
+    "122",
+    "image"
+   ],
+   "min_vram_gb": 16,
+   "_doc": "the mesh template with its three switches (314, 315, 318) wired to the TRELLIS.2 branch, so the Pixal3D conditioning, MoGe-2 (nodes 55, 56, 242, 298) and the Pixal3D model (319) are no longer reachable: ComfyUI neither checks nor runs them. Made 2026-12-17 when MoGe-2's weights turned out non-commercial; quality against the old mesh recipe in its 'tested' note.",
+   "tested": "2026-12-17, four Rob a House props (lamp, hot-water bottle, TV, vase; faces 2000, texture 1024, same pictures and seed as the 12-07 run on the old mesh recipe), turntables side by side, judged by the chat: TRELLIS.2 alone won 3 of 4 (the lamp and vase stand upright where the old ones leaned, the TV came out whole where the old one shattered); the hot-water bottle was mixed (knit kept, but it lay on its back). 260-595 s an object on a 3090, the same as the old recipe; comfy.log names no MoGe or Pixal3D file. Sheet: outputs/_lanes/tatami-test/mesh-trellis/compare-sheet.jpg on the Mac that ran it"
   },
   "maps": {
    "version": 3,

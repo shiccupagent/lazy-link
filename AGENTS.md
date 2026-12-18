@@ -15,7 +15,7 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
 - `./imagegen/imagegen.py run ASKS.json --out DIR`: many images in one job (format in the script's docstring).
   `"init"` + `"mask"` repaint part of a picture; `"refs": [pictures]` paints a NEW picture of what they show (new pose, view
   or scene, same character and style; klein3/klein only, ComfyUI's Klein image-edit wiring).
-- `./imagegen/imagegen.py make audio|sfx|music3|mesh|maps ASKS.json --out DIR`: sounds/music (`audio` = Stable Audio 3 medium, the pick for game sounds and music; `sfx` = the small SFX model; `music3` = MiniMax Music 3, the owner's pick for game music: every take comes back exactly `seconds` long and loop-ready, see models.json; credit rule in models.json), picture to 3D, or picture to normal + depth maps (MoGe-2).
+- `./imagegen/imagegen.py make audio|sfx|music3|mesh_trellis|normals|normals_scene ASKS.json --out DIR`: sounds/music (`audio` = Stable Audio 3 medium, the pick for game sounds and music; `sfx` = the small SFX model; `music3` = MiniMax Music 3, the owner's pick for game music: every take comes back exactly `seconds` long and loop-ready, see models.json; credit rule in models.json), picture to 3D (`mesh_trellis` = TRELLIS.2 alone, commercial-safe; the old `mesh` needs MoGe-2 and is off), or picture to a normal map (`normals` = Comfy Tatami's normal model, for surfaces; `normals_scene` = Marigold V2, for objects and whole scenes; both Apache-2.0).
   Every recipe input goes inside `"params"` (a `"prompt"` beside `"name"` is refused, not ignored); two asks with the same
   params are refused too (give each take its own `seed`). The default `--timeout` grows with the batch (models.json `ask_s`).
   mesh params: `faces` (triangles after decimation; 4000-5000 for phone props, the normal map keeps the detail),
@@ -28,7 +28,7 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   Sizes in multiples of 32; a 3 s 768x768 clip takes about 2 min on a 3090. Look at every clip before you use it.
 - `./imagegen/imagegen.py tile PICTURE... --out DIR`: seamless copy of each surface picture (`<name>_tile.png` + a 2x2 preview to check the seams); no AI, needs numpy, scipy, Pillow on this computer.
 - `./imagegen/imagegen.py pbr PICTURE... --out DIR [--material NAME] [--rough R] [--rough-var V] [--detail D] [--metal 0|1|edges] [--tile] [--model heuristic]`: roughness, metal and packed ORM maps from a surface picture (`<name>_roughness.png`, `_metal.png`, `_orm.png`, `_pbr.json`; reads `<name>_height.png` and `<name>_ao.png` beside it); no AI, needs numpy and Pillow on this computer; presets in imagegen/pbr_materials.json, written by imagegen/pbr_table.py from our researched PBR table (edit a preset's var, detail, pick or row there, never its rough; then rerun).
-- `./imagegen/imagegen.py bump PICTURE... --out DIR [--tile] [--slope S] [--highpass R] [--object [--plain]]`: bump maps (`<name>_normal.png` + `_height.png` + `_ao.png`) from a surface picture; runs `make maps` on the PC, then needs numpy, scipy, Pillow on this computer. `--tile` makes the maps wrap for seamless pictures; `--object` gives a normal map only for sprites and whole scenes (`--plain` takes the colour out first). `--highpass R` takes out waves wider than R px (height and AO follow); `--slope S` steepens a flat map.
+- `./imagegen/imagegen.py bump PICTURE... --out DIR [--tile] [--slope S] [--highpass R] [--object [--plain]]`: bump maps (`<name>_normal.png` + `_height.png` + `_ao.png`) from a surface picture; runs `make normals` (`normals_scene` with `--object`) on the PC, then needs numpy, scipy, Pillow on this computer. `--tile` makes the maps wrap for seamless pictures; `--object` gives a normal map only for sprites and whole scenes (`--plain` takes the colour out first). `--highpass R` takes out waves wider than R px (height and AO follow); `--slope S` steepens a flat map.
 - `./imagegen/imagegen.py shrink GLB... --out DIR`: phone-size copies of `make mesh` .glb files (512 px JPEG textures); needs Pillow on this computer.
 - `./imagegen/imagegen.py facet GLB... --out DIR [--colors K] [--cells N] [--keep-texture]`: low-poly faceted copies of `make mesh` .glb files for flat-shaded key art: one flat normal and one colour (sampled from the colour map in linear light) per face, no textures, matte non-metal. `--colors 12` snaps to a shared palette; `--cells 16-40` merges corners for a chunkier shape. For a low-poly start, ask the mesh recipe for faces 1000-3000. Runs on this computer (numpy + Pillow), no GPU. A `make mesh` ask can carry `"facet": true` or `"facet": {"colors": 12, "cells": 24}`: the copy (`<name>__mesh-facet.glb`) is written here as the job returns; the key is checked before anything is sent and never reaches the PC.
 - `python3 imagegen/bake.py MODEL.glb --out DIR [--mode full|hybrid] [--allow-dark NAME] [--opt key=value]`: light map + AO for a .glb, baked by Blender on the PC (Windows PC only). `full` for props and backdrops, `hybrid` for scenes with realtime lights; `--make-test-scene` bakes a built-in room. Check `summary.json` first: `"status": "failed"` means no GLB. Don't pass `--allow-dark` for a mesh that should be lit (README "Bake light maps").
@@ -125,7 +125,7 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
 - Check a model's licence (`imagegen.py sizes`) before its output goes into something sold.
   Check the original publisher's licence for the WEIGHTS, not a repack's card (2026-12-17: Comfy-Org/MoGe is tagged MIT,
   but microsoft/MoGe licenses MoGe-2's weights CC BY-NC-SA 4.0). A file with `"blocked"` in models.json stops every
-  recipe that loads it (`make` refuses before sending); today that is MoGe-2, so `bump`, `make maps` and `make mesh` are off.
+  recipe that loads it (`make` refuses before sending); today that is MoGe-2, so `make maps` and `make mesh` are off; since 2026-12-17 `bump` uses the Apache-2.0 `normals` recipes and 3D uses `make mesh_trellis`.
 - Anything that needs admin on the PC is one line for the user to paste into an admin PowerShell.
   Never widen the firewall rule or make `lazylink` an administrator.
 - config.json is personal (PC address, network card). Never commit it or paste it anywhere.
@@ -134,8 +134,8 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   fails. Move only what nothing reads, copy and check before deleting, and note where it went.
 - New model: add it to imagegen/models.json (official URL, size and sha256 from the Hugging Face API,
   licence), then `imagegen.py fetch`. ComfyUI templates become recipes with `imagegen.py convert`
-  (generated files: rerun it, never hand-edit recipes/, except moge_maps.api.json: hand-written, ComfyUI has no
-  template for it; its note is in models.json "maps"). convert needs Node 22 and Chrome on the PC.
+  (generated files: rerun it, never hand-edit recipes/, except the hand-written moge_maps, tatami_normals and
+  marigold_normals .api.json: ComfyUI has no template for them; their notes are in models.json "maps", "normals", "normals_scene"). convert needs Node 22 and Chrome on the PC.
 - Before anything leaves the machine: `tools/privacy-scan.sh` (repo) and `tools/frame-scan.sh VIDEO` (videos).
 - `"cheap_hours_auto": true` in config.json: keep `cheap_hours` right for the user. Ask once which electricity
   company and plan they have, or their town (never guess; it stays in config.json only). Look up that plan's

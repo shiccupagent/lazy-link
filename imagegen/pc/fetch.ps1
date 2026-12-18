@@ -70,5 +70,14 @@ if (-not ($yamlText.Replace('\', '/') -match [regex]::Escape($libFwd))) {
     }
     Add-Content -Path $yamlPath -Value $add -Encoding ascii   # ascii: no BOM; our paths are plain
     "ComfyUI now also looks in $lib (added to $yamlPath)"
+} else {
+    # a kind added to models.json after setup (2026-12-17: embeddings, for ConditioningLoader) gets a section of its own
+    $add = ''
+    foreach ($kind in $m.model_kinds) {
+        if ($yamlText.Replace('\', '/') -match [regex]::Escape("$libFwd/$kind")) { continue }
+        New-Item -ItemType Directory -Force (Join-Path $lib $kind) | Out-Null
+        $add += "`nlazy_link_${kind}:`n  ${kind}: $libFwd/$kind`n"
+    }
+    if ($add) { Add-Content -Path $yamlPath -Value $add -Encoding ascii; "ComfyUI now also looks in $lib for: $($add -replace '\s+', ' ')" }
 }
 $report | ConvertTo-Json | Set-Content (Join-Path $env:RENDER_OUT 'fetch.json')

@@ -8,12 +8,12 @@ headless) and bring the files back to the Mac. Models, licences and settings: mo
   imagegen.py run ASKS.json --out DIR [--models zimage,klein,krea2] [--timeout S]
   imagegen.py one "prompt" --out DIR [--model krea2] [--size 1024x1024] [--seed N] [--name N]
   imagegen.py fetch [--models krea2] [--recipes audio,mesh]   download missing model files (official repos, sha256-checked)
-  imagegen.py make RECIPE ASKS.json --out DIR   sound (sfx, audio), 3D (mesh), maps (normal + depth) or video from a recipe
+  imagegen.py make RECIPE ASKS.json --out DIR   sound (sfx, audio), 3D (mesh), normal maps (normals, normals_scene) or video from a recipe
   imagegen.py facet GLB... --out DIR [--colors K] [--cells N]   low-poly faceted copies (flat normals + face colours)
   imagegen.py tile PICTURE... --out DIR      seamless copy of each surface picture, on this computer, no AI (tiles.py)
   imagegen.py pbr PICTURE... --out DIR [--material NAME] [--rough R] [--rough-var V] [--detail D] [--metal 0|1|edges] [--tile]
                                              roughness, metal and ORM maps from surface pictures, on this computer, no AI (pbr.py)
-  imagegen.py bump PICTURE... --out DIR [--tile] [--slope 0.35]   bump maps for surface pictures: DIR/<name>_normal/_height/_ao.png (runs make maps);
+  imagegen.py bump PICTURE... --out DIR [--tile] [--slope 0.35]   bump maps for surface pictures: DIR/<name>_normal/_height/_ao.png (runs make normals);
                                              prints each normal map's mean slope, warns under 0.15; --slope steepens flat ones
                                              --tile for seamless pictures (the maps wrap too)
                                              --object [--plain] for sprites and whole scenes: DIR/<name>_normal.png only
@@ -242,7 +242,7 @@ def facet_errors(key, r, x):
     (<name>__mesh-facet.glb, facet_glb.py) is written on this computer as the job returns (2026-12-04, key-art look match)."""
     f, name = x["facet"], x.get("name")
     if "faces" not in r["params"]:
-        return [f"{name}: facet makes 3D models faceted; {key} makes no 3D model (use make mesh)"]
+        return [f"{name}: facet makes 3D models faceted; {key} makes no 3D model (use make mesh_trellis)"]
     if f is True:
         return []
     if not isinstance(f, dict):
@@ -455,7 +455,7 @@ def main():
             asks = Path(td) / "asks.json"
             names = []   # (name in asks.json, file in the job folder)
             for f in pics:
-                if a.object:   # scaled up if small, on mid grey, maybe without colour: what MoGe reads
+                if a.object:   # scaled up if small, on mid grey, maybe without colour: what the model reads
                     bumpmaps.prep_object(f, Path(td) / f"{f.stem}.png", a.plain)
                     names.append((f.stem, f"{f.stem}.png"))
                     continue
@@ -467,16 +467,18 @@ def main():
                             tiles.save(bumpmaps.shifted(tiles.load(f), sy, sx), Path(td) / f"{f.stem}{key}.png")
                             names.append((f"{f.stem}{key}", f"{f.stem}{key}.png"))
             asks.write_text(json.dumps([{"name": n, "image": i} for n, i in names]))
-            make("maps", asks, Path(td) / "maps", a.timeout)
-            m = Path(td) / "maps"   # make saves <name>__maps.png (normal) and <name>__maps-1.png (depth, unused since bump v3)
+            # surfaces: Comfy Tatami's normal LoRA; objects and whole scenes: Marigold V2 normals (bumpmaps docstring)
+            key = "normals_scene" if a.object else "normals"
+            make(key, asks, Path(td) / "maps", a.timeout)
+            m = Path(td) / "maps"   # make saves <name>__<key>.png, the normal map (OpenGL, +Y up)
             for f in pics:
-                own = m / f"{f.stem}__maps.png"
+                own = m / f"{f.stem}__{key}.png"
                 if a.object:
                     bumpmaps.finish_object(f, Path(td) / f"{f.stem}.png", own, out, f.stem)
                     print(f"bump: {out / (f.stem + '_normal.png')}")
                     continue
                 if a.tile:
-                    before, after = bumpmaps.finish_tiled(f, {k: m / f"{f.stem}{k}__maps.png" for k in bumpmaps.SHIFTS}, out, f.stem, a.slope, a.highpass)
+                    before, after = bumpmaps.finish_tiled(f, {k: m / f"{f.stem}{k}__{key}.png" for k in bumpmaps.SHIFTS}, out, f.stem, a.slope, a.highpass)
                 else:
                     before, after = bumpmaps.finish(f, own, out, f.stem, a.slope, a.highpass)
                 slope = f"slope {before:.2f}" + (f" -> {after:.2f}" if abs(after - before) > 0.005 else "")
