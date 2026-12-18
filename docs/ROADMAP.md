@@ -38,6 +38,12 @@ Small fixes first:
   \LazyLink\Wake"). Fixed in the setup script (2026-11-07, the owner's copy in !WORKING until it ships here): no
   DeleteExpiredTaskAfter, and stay-awake.ps1 disables the Wake task as it fires; installs on an admin re-run. When it
   ships: never put DeleteExpiredTaskAfter on a WakeToRun task.
+- Warm ComfyUI misses (measured 2026-12-17 from 114 timings.json, last 30 days): the server started cold for 72 jobs and was
+  reused for 35. A boot takes 34.7 s (median), and a cold first prompt runs 64 s against 21 s warm, so boots and cold loads
+  cost about 9.5% of all image-job time (about 78 s a job). Find out first which cause wins (status.json and timings.json
+  already hold the times; a `pcjob stats` rollup would show them per kind). Then try: when the next job does not use
+  ComfyUI (voice, Blender), call its `/free` and keep the server, instead of stopping it; and a longer `warm_idle_s`
+  (600 s now) while nobody is using the PC. The graphics-memory check must still see a free card.
 - Mac big computer: if Remote Login was already on, keep the accounts that already use SSH working (add `lazylink` to the allowed group instead of `AllowUsers lazylink`).
 - Windows `local/setup-local-ai.ps1`: pin PyAV below 17 like Linux (PyAV 19 breaks faster-whisper 1.2.1), then test on the PC.
 
