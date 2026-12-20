@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """audio_check.py - the "never harsh" gate for generated sounds, plus a soundboard to listen to.
 
-  audio_check.py DIR [--frequent a,b,...] [--fix OUTDIR [--loop a,b,...] [--music a,b,...] [--swell a,b,...]]
+  audio_check.py DIR [--frequent a,b,...] [--tonal a,b,...] [--fix OUTDIR [--loop a,b,...] [--music a,b,...] [--swell a,b,...]]
 
 For every .mp3/.wav/.flac/.ogg in DIR: length, loudness (LUFS; a clip under 0.4 s is measured tiled), true peak, spectral centroid and the share of
 energy above 4 kHz. Gate: sounds that fire often need centroid <= 2.5 kHz and a >4 kHz share <= 15%; the rest need
 centroid <= 4 kHz and <= 25%. --frequent names the sounds that fire often (the part of the file name before the
 first "__"). Writes DIR/soundboard.mp3 (every sound in a row, 0.7 s apart) and DIR/check.json.
+Rings: a --frequent sound that holds one pitch 0.3 s or more, like a bell, also fails (check.json "why": ["rings"];
+ringing() says how it is measured; every row has tone_held_s and tone_hz). An audio model can turn a footstep or a
+dig into a ding: Swish Craft's glass steps (2026-11-17) passed the brightness gate, shipped, and rang on ice.
+On 1354 game sounds, footsteps, digs and knocks held a pitch 0.01 s at the median and 0.10 s at the 90th percentile;
+chimes, horns and coins 0.3-2 s. --tonal a,b names frequent sounds meant to ring (chimes, pickups, UI blips, stingers);
+--music tracks are never checked for it. No filter fixes a ring: make new takes.
 
 --fix also writes game-ready copies to OUTDIR (.mp3): silence trimmed, a one-shot started on its hit (below), short fades, shelf cut above 6 kHz and a
 3-4 kHz dip, loudness -18 LUFS with a -1 dBFS ceiling; the fixed copies are checked again.
@@ -121,19 +127,74 @@ def spectrum(x):
     return float((f * p).sum() / p.sum()), float(p[f > 4000].sum() / p.sum())
 
 
-def check(files, frequent):
+RING_HOLD = 0.3   # seconds one pitch may hold before a sound counts as a ring (see ringing)
+
+
+def ringing(x):
+    """How much a sound is one pure pitch, like a bell: (held, pitch, prom). Per 46 ms frame (11.6 ms apart) within
+    60 dB of the loudest frame (still heard in a quiet room): the strongest peak between 200 Hz and 8 kHz, over the
+    median of its neighbours (a third of an octave each side, the peak's own 5 bins left out). held = the longest run
+    of frames whose peak is 10x its neighbours or more on one pitch (within 3%, or 1.5 bins; one frame may drop out),
+    in seconds; pitch = that run's Hz; prom = the 90th percentile of the ratio over the frames within 30 dB.
+    Neighbours, not the whole spectrum: a deep thud's low hump is far above the median of the whole band too, so
+    whole-clip peak/median fails half of all game sounds. 60 dB, not 30: Swish Craft's glass step 2 hits with a
+    thud, and its 732 Hz ding then rings for 1.1 s between 14 and 60 dB under it (2026-12-20).
+    Measured on 1354 game sounds: footsteps, digs and knocks hold a pitch 0-0.2 s; chimes, horns and coins 0.3-2 s."""
+    win, hop = 2048, 512
+    x = np.asarray(x, dtype=np.float64)
+    if len(x) < win:
+        x = np.pad(x, (0, win - len(x)))
+    fr = np.lib.stride_tricks.sliding_window_view(x, win)[::hop]
+    rms = np.sqrt((fr ** 2).mean(axis=1))
+    if not rms.max():
+        return 0.0, 0.0, 0.0
+    heard = np.nonzero(rms > rms.max() * 10 ** (-60 / 20))[0]
+    mag = np.abs(np.fft.rfft(fr[heard] * np.hanning(win), axis=1))
+    f = np.fft.rfftfreq(win, 1 / SR)
+    lo, hi = np.searchsorted(f, 200), np.searchsorted(f, 8000)
+    prom, pitch = np.zeros(len(heard)), np.zeros(len(heard))
+    for i, m in enumerate(mag):
+        j = lo + int(m[lo:hi].argmax())
+        a, b = np.searchsorted(f, f[j] / 2 ** (1 / 3)), np.searchsorted(f, f[j] * 2 ** (1 / 3))
+        nb = np.concatenate([m[a:j - 2], m[j + 3:b]])
+        prom[i], pitch[i] = (m[j] / (np.median(nb) + 1e-12) if nb.size else 0.0), f[j]
+    near = lambda p, q: abs(p - q) <= max(0.03 * q, 1.5 * SR / win)
+    held, held_hz = 0, 0.0
+    start = last = tone = None   # current run: first and last frame (indices into heard), its pitch
+    for i in range(len(heard)):
+        if prom[i] < 10:
+            continue
+        if tone is not None and near(pitch[i], tone) and heard[i] - heard[last] <= 2:   # one frame may drop out
+            last = i
+        else:
+            start = last = i; tone = pitch[i]
+        n = heard[last] - heard[start] + 1
+        if n > held:
+            held, held_hz = n, tone
+    loud = rms[heard] > rms.max() * 10 ** (-30 / 20)
+    return float(held * hop / SR), float(held_hz), float(np.percentile(prom[loud], 90)) if loud.any() else 0.0
+
+
+def check(files, frequent, tonal=frozenset()):
     rows = []
     for p in files:
         x = decode(p)
         lufs, tp = loudness(p)
         cen, hf = spectrum(x)
-        often = p.stem.split("__")[0] in frequent
+        name = p.stem.split("__")[0]
+        often = name in frequent
         lim_c, lim_h = (2500, 0.15) if often else (4000, 0.25)
-        ok = cen <= lim_c and hf <= lim_h
+        harsh = not (cen <= lim_c and hf <= lim_h)
+        held, hz, prom = ringing(x)
+        ring = bool(often and held >= RING_HOLD and name not in tonal)
+        why = [w for w, bad in (("harsh", harsh), ("rings", ring)) if bad]
         rows.append({"file": p.name, "seconds": round(len(x) / SR, 2), "lufs": round(lufs, 1), "true_peak": round(tp, 1),
-                     "centroid_hz": round(cen), "hf_share": round(hf, 3), "frequent": often, "pass": ok})
+                     "centroid_hz": round(cen), "hf_share": round(hf, 3), "frequent": often,
+                     "tone_held_s": round(held, 2), "tone_hz": round(hz), "tone_prom": round(prom, 1),
+                     "tonal_ok": name in tonal, "rings": ring, "why": why, "pass": not why})
         print(f"{p.name:34} {len(x)/SR:5.2f} s  {lufs:6.1f} LUFS  peak {tp:5.1f}  centroid {cen:5.0f} Hz  >4k {hf*100:4.1f}%  "
-              f"{'often ' if often else ''}{'PASS' if ok else 'HARSH'}")
+              f"holds {hz:4.0f} Hz {held:4.2f} s  {'often ' if often else ''}"
+              f"{' '.join(w.upper() for w in why) or 'PASS'}")
     return rows
 
 
@@ -269,15 +330,17 @@ def main():
     p.add_argument("--loop", default="", help="with --fix: comma-separated sound names that repeat (seamless copies)")
     p.add_argument("--music", default="", help="with --fix: comma-separated names of stereo music tracks (-16 LUFS)")
     p.add_argument("--swell", default="", help="with --fix: comma-separated one-shots that rise in (keep 150 ms before the hit)")
+    p.add_argument("--tonal", default="", help="comma-separated sounds meant to ring (chimes, pickups, UI blips, stingers): no ringing check")
     a = p.parse_args()
     if np is None:
         sys.exit("audio_check needs numpy on this computer: pip3 install numpy")
     d = Path(a.dir)
     frequent = {x for x in a.frequent.split(",") if x}
+    tonal = {x for x in a.tonal.split(",") if x} | {x for x in a.music.split(",") if x}
     files = sorted(f for f in d.iterdir() if f.suffix in EXTS and f.stem != "soundboard")
     if not files:
         sys.exit(f"no sounds ({', '.join(EXTS)}) in {d}")
-    rows = check(files, frequent)
+    rows = check(files, frequent, tonal)
     soundboard(files, d / "soundboard.mp3")
     out = {"raw": rows}
     if a.fix:
@@ -285,13 +348,17 @@ def main():
         print("--- game-ready copies")
         fixed = fix(files, fixed_dir, frequent, {x for x in a.loop.split(",") if x}, {x for x in a.music.split(",") if x},
                     {x for x in a.swell.split(",") if x})
-        out["fixed"] = check(fixed, frequent)
+        out["fixed"] = check(fixed, frequent, tonal)
         out["skipped"] = sorted({f.stem for f in files} - {f.stem for f in fixed})  # silent, or too short to loop
         if fixed:
             soundboard(fixed, fixed_dir / "soundboard.mp3")
     json.dump(out, open(d / "check.json", "w"), indent=1)
     if a.fix and not out["fixed"]:
         sys.exit(f"no game-ready copies: every sound was skipped ({', '.join(out['skipped'])}; see above)")
+    ring = sorted({r["file"] for r in out.get("fixed", rows) if r["rings"]})
+    if ring:
+        print(f"RINGS (one pure pitch, like a bell; no filter fixes that): {', '.join(ring)}. Make new takes, or name the "
+              f"sounds meant to ring with --tonal.")
     print(f"soundboard: {d / 'soundboard.mp3'}")
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pick_sounds.py TAKES_DIR --ref FILE [FILE ...] --dest DEST [--keep 3] [--often a,b] [--max-sec S]
+"""pick_sounds.py TAKES_DIR --ref FILE [FILE ...] --dest DEST [--keep 3] [--often a,b] [--tonal a,b] [--max-sec S]
                   [--fade-sec F] [--hp HZ] [--lp HZ] [--peak-db -2] [--tone-floor HZ | --no-tone-match] - finish every generated take the way a
 sound should be cut, score it against your reference sounds, and keep the best few per sound.
 
@@ -27,6 +27,11 @@ Score (higher is better), each part 0..1 on the finished clip:
         "harsh" is counted after the tone match, so a take the low-pass can fix (and does) is not counted as harsh;
         its low-pass Hz column says so.
 --often a,b     sounds that fire often: the stricter gate (centroid <= 2.5 kHz, >4 kHz share <= 15%)
+
+Rings: a take that holds one pitch 0.3 s or more, like a bell (audio_check.ringing), is never kept when the
+references don't ring: a footstep or dig that comes out a ding (Swish Craft's glass steps, 2026-11-17). If every
+take of a sound rings, none is kept and the run says so: make new takes. --tonal a,b names sounds meant to ring
+(chimes, pickups, UI blips); references that ring say so too.
 
 Writes DEST/<key>__v<1..keep>.wav, DEST/picks.json (every take's scores) and DEST/picks.md (a readable table).
 The picks are a shortlist for the ear, not the last word: sounds that matter get listened to.
@@ -127,6 +132,7 @@ def main():
     p.add_argument("--dest", required=True, help="folder for the kept picks, picks.json and picks.md")
     p.add_argument("--keep", type=int, default=3, help="how many takes to keep per sound (default 3)")
     p.add_argument("--often", default="", help="comma-separated sound names that fire often (stricter gate)")
+    p.add_argument("--tonal", default="", help="comma-separated sound names meant to ring (no ringing check)")
     p.add_argument("--max-sec", type=float, help="length cap in seconds (default 1.5 x the references' average length)")
     p.add_argument("--fade-sec", type=float, default=0.06, help="fade-out in seconds (default 0.06)")
     p.add_argument("--hp", type=float, help="optional high-pass, Hz")
@@ -139,6 +145,7 @@ def main():
     if np is None:
         sys.exit("pick_sounds needs numpy and scipy on this computer: pip3 install numpy scipy")
     often = {x for x in a.often.split(",") if x}
+    tonal = {x for x in a.tonal.split(",") if x}
 
     missing = [f for f in a.ref if not Path(f).is_file()]
     if missing:
@@ -152,6 +159,7 @@ def main():
     ref_h = float(np.mean([h for _, h in spec]))
     ref_b = np.mean([bands(r) for r in refs], axis=0)
     ref_s = np.mean([shape(r) for r in refs], axis=0)
+    ref_ring = max(ac.ringing(r)[0] for r in refs) >= ac.RING_HOLD   # references that ring: meant to ring
     print(f"references: {len(refs)} file(s), {ref_sec:.2f} s average, centroid {ref_c:.0f} Hz, "
           f"{ref_db:.1f} dBFS RMS, cap {max_sec:.2f} s")
 
@@ -166,7 +174,9 @@ def main():
     dest = Path(a.dest)
     dest.mkdir(parents=True, exist_ok=True)
     report = {}
-    md = ["| Sound | Kept takes (score) | Best: tone / shape / low-pass Hz | Harsh takes |", "|---|---|---|---|"]
+    md = ["| Sound | Kept takes (score) | Best: tone / shape / low-pass Hz | Harsh takes | Ringing takes |",
+          "|---|---|---|---|---|"]
+    all_ring = []
     for key, takes in sorted(groups.items()):
         lim_c, lim_h = (2500, 0.15) if key in often else (4000, 0.25)
         ref_ok = ref_c <= lim_c and ref_h <= lim_h
@@ -186,12 +196,18 @@ def main():
             # Harsh = fails the gate where the references pass it, or (for sounds that are bright by nature, such as
             # metal clicks whose references fail it too) is clearly brighter than the references.
             harsh = (not (cen <= lim_c and hf <= lim_h)) and (ref_ok or cen > 1.2 * ref_c or hf > ref_h + 0.06)
+            held, hz, _ = ac.ringing(y)
+            ring = bool(held >= ac.RING_HOLD and not ref_ring and key not in tonal)
             score = 0.55 * tone + 0.45 * shp - (0.35 if harsh else 0)
             rows.append({"take": f.name, "score": round(score, 3), "tone": round(tone, 3), "shape": round(shp, 3),
                          "lowpass_hz": cut, "centroid_hz": round(cen), "hf_share": round(hf, 3),
-                         "harsh": harsh, "seconds": round(len(y) / SR, 3), "_y": y})
-        rows.sort(key=lambda r: -r["score"])
-        for i, r in enumerate(rows[:a.keep]):
+                         "harsh": harsh, "rings": ring, "tone_held_s": round(held, 2), "tone_hz": round(hz),
+                         "seconds": round(len(y) / SR, 3), "_y": y})
+        rows.sort(key=lambda r: (r["rings"], -r["score"]))
+        keep = [r for r in rows if not r["rings"]][:a.keep]
+        if not keep:
+            all_ring.append(key)
+        for i, r in enumerate(keep):
             r["kept"] = f"{key}__v{i + 1}.wav"
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f64le", "-ar", str(SR), "-ac", "1", "-i", "-",
                             str(dest / r["kept"])], input=r["_y"].tobytes(), check=True)
@@ -199,14 +215,17 @@ def main():
             r.pop("_y")
         report[key] = {"ref_sec": round(ref_sec, 3), "ref_centroid_hz": round(ref_c), "takes": rows}
         best = rows[0]
-        kept = ", ".join(f"{r['take']} ({r['score']:.2f})" for r in rows[:a.keep])
-        harsh_n = sum(r["harsh"] for r in rows)
+        kept = ", ".join(f"{r['take']} ({r['score']:.2f})" for r in keep) or "none: every take rings"
+        harsh_n, ring_n = sum(r["harsh"] for r in rows), sum(r["rings"] for r in rows)
         md.append(f"| {key} | {kept} | {best['tone']:.2f} / {best['shape']:.2f} / {best['lowpass_hz'] or '-'} "
-                  f"| {harsh_n}/{len(rows)} |")
+                  f"| {harsh_n}/{len(rows)} | {ring_n}/{len(rows)} |")
         print(md[-1])
     json.dump(report, open(dest / "picks.json", "w"), indent=1)
     (dest / "picks.md").write_text("\n".join(md) + "\n")
     print(f"picks: {dest / 'picks.md'}")
+    if all_ring:
+        print(f"RINGS: every take of {', '.join(all_ring)} holds one pitch like a bell; nothing kept for them. Make new "
+              f"takes, or name the sounds meant to ring with --tonal.")
 
 
 if __name__ == "__main__":
