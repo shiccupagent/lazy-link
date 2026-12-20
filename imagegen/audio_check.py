@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """audio_check.py - the "never harsh" gate for generated sounds, plus a soundboard to listen to.
 
-  audio_check.py DIR [--frequent a,b,...] [--tonal a,b,...] [--fix OUTDIR [--loop a,b,...] [--music a,b,...] [--swell a,b,...]]
+  audio_check.py DIR [--frequent a,b,...] [--tonal a,b,...] [--granular a,b,...] [--phone] [--listen-set OUTDIR] [--fix OUTDIR [--loop a,b,...] [--music a,b,...] [--swell a,b,...]]
 
 For every .mp3/.wav/.flac/.ogg in DIR: length, loudness (LUFS; a clip under 0.4 s is measured tiled), true peak, spectral centroid and the share of
 energy above 4 kHz. Gate: sounds that fire often need centroid <= 2.5 kHz and a >4 kHz share <= 15%; the rest need
@@ -13,13 +13,26 @@ dig into a ding: Swish Craft's glass steps (2026-11-17) passed the brightness ga
 On 1354 game sounds, footsteps, digs and knocks held a pitch 0.01 s at the median and 0.10 s at the 90th percentile;
 chimes, horns and coins 0.3-2 s. --tonal a,b names frequent sounds meant to ring (chimes, pickups, UI blips, stingers);
 --music tracks are never checked for it. No filter fixes a ring: make new takes.
+Also for --frequent sounds not named --tonal (game-audio-standard rules 2 and 3): material_rings, a granular or soft
+material (a name part such as ice, snow, sand, gravel, dirt, grass, leaves, wool, cloth; --granular a,b adds names)
+holding any pitch 0.1 s; ring_tail, holding a pitch 0.15 s while staying within 30 dB of its peak for 0.4 s.
+On the finished set (the --fix copies, or DIR itself without --fix): true_peak fails above -0.9 dBTP, and take_level
+fails a take more than 6 dB off its family's median level (a family = one name less its take number: step-1,
+step-2...). Warnings never fail (check.json "warn"): take_level 3-6 dB, one_take or near_copy for a frequent family,
+phone_loses (more than 10 dB lost through a 300 Hz-12 kHz phone speaker), late_start (over 30 ms before 5% of the
+peak), end_click (last 3 ms over 10% of the peak), long_tail (a frequent sound within 30 dB of its peak over 0.6 s).
+--phone also writes soundboard-phone.wav (the soundboard through that band-pass); --listen-set OUTDIR writes every
+sound that holds a pitch 0.15 s as a shuffled 1 s WAV (A.wav, B.wav...) plus a 1 kHz sine and a white-noise control,
+and key.json, for a blind listening check by a listener that can't hear MP3 or see file lengths.
 
 --fix also writes game-ready copies to OUTDIR (.mp3): silence trimmed, a one-shot started on its hit (below), short fades, shelf cut above 6 kHz and a
-3-4 kHz dip, loudness -18 LUFS with a -1 dBFS ceiling; the fixed copies are checked again.
+3-4 kHz dip, loudness -18 LUFS with a -1 dBFS ceiling, then the encoded file held to -1.5 dBTP true peak (MP3 adds
+inter-sample peaks: Swish Craft's fixed files read -0.9 to -1.0 dBTP before, 2026-12-20); the fixed copies are checked again.
 A take that still fails gets the highest low-pass cutoff that passes; OUTDIR/fix.json lists each copy's
 cutoff (lowpass_hz, null = none) so a picker can prefer the least-cut take.
 One-shots (not --loop, not --music) start 50 ms before their first 5 ms window at a quarter of their loudest window
-(150 ms for the --swell names, e.g. a whoosh); a cut under 20 ms is skipped. A quiet lead-in above -40 dB used to
+(150 ms for the --swell names, e.g. a whoosh); a cut under 20 ms is skipped. Then (not --swell) any near-silent lead
+goes too: they start 5 ms before their first sample at 5% of the peak. A quiet lead-in above -40 dB used to
 survive and the hit landed 0.4-0.8 s late in the game (ChipForge/DressForge 2026-11-06). A quarter, not a half,
 keeps the first knock of a double tap.
 --loop names sounds that repeat in the game (engine hum, ambience, a music bed): only the silence padded onto the
@@ -30,7 +43,7 @@ have settled at both ends. --music names tracks that stay stereo, at -16 LUFS, a
 
 Needs ffmpeg on the PATH and numpy (pip3 install numpy). Nothing else.
 """
-import argparse, json, subprocess, sys
+import argparse, json, re, subprocess, sys
 from pathlib import Path
 
 try:
@@ -175,27 +188,144 @@ def ringing(x):
     return float(held * hop / SR), float(held_hz), float(np.percentile(prom[loud], 90)) if loud.any() else 0.0
 
 
-def check(files, frequent, tonal=frozenset()):
-    rows = []
+MATERIALS = {"ice", "snow", "sand", "gravel", "dirt", "earth", "grass", "leaf", "leaves", "foliage", "mud", "wool",
+             "cloth", "carpet", "soft", "hay", "soil", "dust"}   # granular or soft: no held tone at all (rule R2)
+MATERIAL_HOLD, TAIL_HOLD, TAIL_S, LONG_TAIL_S = 0.10, 0.15, 0.4, 0.6
+PEAK_FAIL_DBTP, FIX_TP_DBTP = -0.9, -1.5
+LEVEL_WARN_DB, LEVEL_FAIL_DB, PHONE_LOSS_DB, LATE_MS, END_CLICK = 3.0, 6.0, 10.0, 30.0, 0.1
+
+
+def tail_s(x):
+    """Seconds from the loudest 10 ms window to the last 10 ms window within 30 dB of it: how long it stays loud."""
+    w = int(0.01 * SR)
+    n = len(x) // w
+    if n == 0:
+        return 0.0
+    env = np.sqrt((np.asarray(x[:n * w], dtype=np.float64).reshape(n, w) ** 2).mean(axis=1))
+    above = np.nonzero(env > env.max() * 10 ** (-30 / 20))[0]
+    return float((above.max() - int(env.argmax())) * 0.01) if above.size else 0.0
+
+
+def phone_loss_db(x):
+    """dB of loudness a phone speaker drops: RMS through a 4th-order Butterworth band-pass, 300 Hz to 12 kHz
+    (applied as its magnitude response on the clip's spectrum, so no scipy)."""
+    x = np.asarray(x, dtype=np.float64)
+    p = np.abs(np.fft.rfft(x)) ** 2
+    f = np.fft.rfftfreq(len(x), 1 / SR)
+    with np.errstate(divide="ignore"):
+        h = 1 / (1 + (300 / np.maximum(f, 1e-9)) ** 8) / (1 + (f / 12000) ** 8)
+    return float(10 * np.log10(p.sum() / max((p * h).sum(), 1e-30)))
+
+
+def family(key):
+    """Takes of one sound share a family: the name before "__" less a trailing take number (step-2, step_3, hit v4)."""
+    return re.sub(r"[-_ ]?(v|take|var)?\d+$", "", key, flags=re.I) or key
+
+
+def is_material(key, granular=frozenset()):
+    return key in granular or bool(MATERIALS & set(re.split(r"[-_ .]+", key.lower())))
+
+
+def check(files, frequent, tonal=frozenset(), granular=frozenset(), final=False, plain=frozenset(), music=frozenset()):
+    """One row per file. FAIL (why, pass false): harsh; rings (R1), material_rings (R2) and ring_tail (R3) for
+    --frequent sounds not named --tonal; with final (the copies --fix writes, or DIR when there is no --fix) also
+    true_peak (R4) and take_level (R5). WARN (warn, never fails): take_level 3-6 dB, one_take / near_copy (R6),
+    phone_loses (R7), late_start / end_click (R8), long_tail (R9). plain: --loop names (no start or end checks);
+    music: --music names (none of the shape checks)."""
+    rows, sigs = [], {}
     for p in files:
         x = decode(p)
         lufs, tp = loudness(p)
         cen, hf = spectrum(x)
-        name = p.stem.split("__")[0]
-        often = name in frequent
+        key = p.stem.split("__")[0]
+        often, tonal_ok, is_music = key in frequent, key in tonal or key in music, key in music
         lim_c, lim_h = (2500, 0.15) if often else (4000, 0.25)
-        harsh = not (cen <= lim_c and hf <= lim_h)
-        held, hz, prom = ringing(x)
-        ring = bool(often and held >= RING_HOLD and name not in tonal)
-        why = [w for w, bad in (("harsh", harsh), ("rings", ring)) if bad]
+        held, hz, prom = ringing(x)   # the clip as heard once: never the tiled copy loudness() measures
+        tail = tail_s(x)
+        peak = float(np.abs(x).max()) if len(x) else 0.0
+        lead = float(np.argmax(np.abs(x) > 0.05 * peak) / SR * 1000) if peak else 0.0
+        click = bool(peak and len(x) > 200 and np.abs(x[-int(0.003 * SR):]).max() > END_CLICK * peak)
+        ploss = phone_loss_db(x) if peak else 0.0
+        checked = often and not tonal_ok
+        fails = {"harsh": not (cen <= lim_c and hf <= lim_h),
+                 "rings": checked and held >= RING_HOLD,
+                 "material_rings": checked and is_material(key, granular) and held >= MATERIAL_HOLD,
+                 "ring_tail": checked and held >= TAIL_HOLD and tail >= TAIL_S,
+                 "true_peak": final and tp > PEAK_FAIL_DBTP}
+        warns = {"phone_loses": not is_music and ploss > PHONE_LOSS_DB,
+                 "late_start": final and not is_music and key not in plain and lead > LATE_MS,
+                 "end_click": final and not is_music and key not in plain and click,
+                 "long_tail": often and not is_music and tail > LONG_TAIL_S}
+        why = [k for k, v in fails.items() if v]
         rows.append({"file": p.name, "seconds": round(len(x) / SR, 2), "lufs": round(lufs, 1), "true_peak": round(tp, 1),
                      "centroid_hz": round(cen), "hf_share": round(hf, 3), "frequent": often,
-                     "tone_held_s": round(held, 2), "tone_hz": round(hz), "tone_prom": round(prom, 1),
-                     "tonal_ok": name in tonal, "rings": ring, "why": why, "pass": not why})
-        print(f"{p.name:34} {len(x)/SR:5.2f} s  {lufs:6.1f} LUFS  peak {tp:5.1f}  centroid {cen:5.0f} Hz  >4k {hf*100:4.1f}%  "
-              f"holds {hz:4.0f} Hz {held:4.2f} s  {'often ' if often else ''}"
-              f"{' '.join(w.upper() for w in why) or 'PASS'}")
+                     "tone_held_s": round(held, 2), "tone_hz": round(hz), "tone_prom": round(prom, 1), "tail_s": round(tail, 2),
+                     "lead_ms": round(lead, 1), "end_click": click, "phone_loss_db": round(ploss, 1),
+                     "tonal_ok": tonal_ok, "rings": "rings" in why, "why": why, "warn": [k for k, v in warns.items() if v],
+                     "pass": not why})
+        if final and not is_music:
+            sigs[p.name] = np.log10(np.abs(np.fft.rfft(x[:2 * SR], n=4096)) + 1e-9)[::8]
+    if final:   # R5 / R6: takes of one sound side by side
+        fams = {}
+        for r in rows:
+            k = r["file"].rsplit(".", 1)[0].split("__")[0]
+            if k not in music:
+                fams.setdefault(family(k), []).append(r)
+        for fam, grp in fams.items():
+            lv = [r["lufs"] for r in grp if r["lufs"] > -70]
+            med = float(np.median(lv)) if lv else 0.0
+            for r in grp:
+                r["family"], r["family_n"] = fam, len(grp)
+                off = r["lufs"] - med
+                if len(grp) > 1 and abs(off) > LEVEL_FAIL_DB:
+                    r["why"].append("take_level"); r["pass"] = False
+                elif len(grp) > 1 and abs(off) > LEVEL_WARN_DB:
+                    r["warn"].append("take_level")
+                if len(grp) > 1:
+                    r["level_off_db"] = round(off, 1)
+            if not any(r["frequent"] for r in grp):
+                continue
+            if len(grp) == 1:
+                grp[0]["warn"].append("one_take")
+            for i in range(len(grp)):
+                for j in range(i + 1, len(grp)):
+                    a, b = sigs.get(grp[i]["file"]), sigs.get(grp[j]["file"])
+                    if a is not None and b is not None and np.corrcoef(a, b)[0, 1] > 0.995:
+                        grp[j]["warn"].append("near_copy"); grp[j]["near_copy_of"] = grp[i]["file"]
+    for r in rows:
+        print(f"{r['file']:34} {r['seconds']:5.2f} s  {r['lufs']:6.1f} LUFS  peak {r['true_peak']:5.1f}  "
+              f"centroid {r['centroid_hz']:5.0f} Hz  >4k {r['hf_share']*100:4.1f}%  holds {r['tone_hz']:4.0f} Hz "
+              f"{r['tone_held_s']:4.2f} s  {'often ' if r['frequent'] else ''}{' '.join(w.upper() for w in r['why']) or 'PASS'}"
+              f"{'  warn: ' + ', '.join(r['warn']) if r['warn'] else ''}")
     return rows
+
+
+PHONE_AF = "highpass=f=300,highpass=f=300,lowpass=f=12000,lowpass=f=12000"   # about the R7 band-pass, for listening
+
+
+def listen_set(rows, src_dir, out):
+    """Blind listening set (game-audio-standard section 4): every checked sound that holds a pitch 0.15 s or more
+    (not --tonal), as 1.0 s mono 44.1 kHz WAV padded with silence, shuffled and named A, B, C..., no tags, plus a 1 kHz
+    sine and a white-noise control; out/key.json says which is which. A listener that can't hear MP3 or see file
+    lengths gets the same thing from every file."""
+    import random
+    out.mkdir(parents=True, exist_ok=True)
+    pick = [r["file"] for r in rows if r["tone_held_s"] >= TAIL_HOLD and not r["tonal_ok"]]
+    t = np.arange(SR) / SR
+    clips = [(f, decode(src_dir / f)) for f in pick]
+    clips += [("control: 1 kHz sine", 0.25 * np.sin(2 * np.pi * 1000 * t)),
+              ("control: white noise", 0.1 * np.random.default_rng(0).standard_normal(SR))]
+    random.SystemRandom().shuffle(clips)
+    key = {}
+    for i, (name, x) in enumerate(clips):
+        label = "".join(chr(65 + d) for d in ([i // 26 - 1] if i >= 26 else []) + [i % 26])
+        y = np.zeros(SR, dtype=np.float32); y[:min(SR, len(x))] = x[:SR]
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-",
+                        "-map_metadata", "-1", "-c:a", "pcm_s16le", str(out / f"{label}.wav")],
+                       input=np.ascontiguousarray(y).tobytes(), check=True)
+        key[label] = name
+    (out / "key.json").write_text(json.dumps(key, indent=1) + "\n")
+    return len(pick)
 
 
 def soundboard(files, out):
@@ -262,6 +392,10 @@ def fix(files, outdir, frequent=frozenset(), loops=frozenset(), music=frozenset(
                 if hit > a:
                     print(f"{p.name}: starts {hit / SR:.2f} s in, on its hit")
                     a = hit
+                if name not in swells:   # no near-silent lead: 5 ms before the first sample at 5% of the peak (R8)
+                    loud = np.nonzero(env[a:] > 0.05 * env.max())[0]
+                    if loud.size:
+                        a = max(a, a + int(loud[0]) - int(0.005 * SR))
             x = x[a: on[-1] + int(0.03 * SR)].copy()
             n_in, n_out = int(0.005 * SR), min(int(0.03 * SR), len(x) // 4)
             fade = lambda r: r.reshape((-1,) + (1,) * (x.ndim - 1))
@@ -312,7 +446,14 @@ def fix(files, outdir, frequent=frozenset(), loops=frozenset(), music=frozenset(
         gain = 10 ** (((-16 if is_music else -18) - now) / 20)
         gain = min(gain, 10 ** (-1 / 20) / (np.abs(y).max() + 1e-9))
         dst = outdir / (p.stem + ".mp3")
-        enc(y * gain, dst, ["-c:a", "libmp3lame"] + (["-b:a", "192k"] if is_music else ["-q:a", "2"]))
+        codec = ["-c:a", "libmp3lame"] + (["-b:a", "192k"] if is_music else ["-q:a", "2"])
+        enc(y * gain, dst, codec)
+        for _ in range(3):   # MP3 encoding adds inter-sample peaks: hold the encoded file's TRUE peak to FIX_TP_DBTP
+            tp = loudness(dst)[1]
+            if tp <= FIX_TP_DBTP:
+                break
+            gain *= 10 ** ((FIX_TP_DBTP - 0.1 - tp) / 20)
+            enc(y * gain, dst, codec)
         if keep:
             print(f"{p.name}: loop of {keep / SR:.2f} s")
         done.append(dst)
@@ -331,16 +472,21 @@ def main():
     p.add_argument("--music", default="", help="with --fix: comma-separated names of stereo music tracks (-16 LUFS)")
     p.add_argument("--swell", default="", help="with --fix: comma-separated one-shots that rise in (keep 150 ms before the hit)")
     p.add_argument("--tonal", default="", help="comma-separated sounds meant to ring (chimes, pickups, UI blips, stingers): no ringing check")
+    p.add_argument("--granular", default="", help="comma-separated frequent sounds of a granular or soft material whose name doesn't say so (no held tone at all)")
+    p.add_argument("--phone", action="store_true", help="also write soundboard-phone.wav: the soundboard as a phone speaker plays it")
+    p.add_argument("--listen-set", metavar="OUTDIR", help="write a blind listening set (shuffled 1 s WAVs + key.json) of the sounds that hold a pitch")
     a = p.parse_args()
     if np is None:
         sys.exit("audio_check needs numpy on this computer: pip3 install numpy")
     d = Path(a.dir)
     frequent = {x for x in a.frequent.split(",") if x}
-    tonal = {x for x in a.tonal.split(",") if x} | {x for x in a.music.split(",") if x}
+    names = lambda v: {x for x in v.split(",") if x}
+    music, loops, granular = names(a.music), names(a.loop), names(a.granular)
+    tonal = names(a.tonal) | music
     files = sorted(f for f in d.iterdir() if f.suffix in EXTS and f.stem != "soundboard")
     if not files:
         sys.exit(f"no sounds ({', '.join(EXTS)}) in {d}")
-    rows = check(files, frequent, tonal)
+    rows = check(files, frequent, tonal, granular, final=not a.fix, plain=loops, music=music)
     soundboard(files, d / "soundboard.mp3")
     out = {"raw": rows}
     if a.fix:
@@ -348,18 +494,33 @@ def main():
         print("--- game-ready copies")
         fixed = fix(files, fixed_dir, frequent, {x for x in a.loop.split(",") if x}, {x for x in a.music.split(",") if x},
                     {x for x in a.swell.split(",") if x})
-        out["fixed"] = check(fixed, frequent, tonal)
+        out["fixed"] = check(fixed, frequent, tonal, granular, final=True, plain=loops, music=music)
         out["skipped"] = sorted({f.stem for f in files} - {f.stem for f in fixed})  # silent, or too short to loop
         if fixed:
             soundboard(fixed, fixed_dir / "soundboard.mp3")
     json.dump(out, open(d / "check.json", "w"), indent=1)
     if a.fix and not out["fixed"]:
         sys.exit(f"no game-ready copies: every sound was skipped ({', '.join(out['skipped'])}; see above)")
-    ring = sorted({r["file"] for r in out.get("fixed", rows) if r["rings"]})
+    final, final_dir = (out["fixed"], Path(a.fix)) if a.fix else (rows, d)
+    ring = sorted(r["file"] for r in final if {"rings", "material_rings", "ring_tail"} & set(r["why"]))
     if ring:
-        print(f"RINGS (one pure pitch, like a bell; no filter fixes that): {', '.join(ring)}. Make new takes, or name the "
+        print(f"RINGS (holds one pitch, like a bell; no filter fixes that): {', '.join(ring)}. Make new takes, or name the "
               f"sounds meant to ring with --tonal.")
-    print(f"soundboard: {d / 'soundboard.mp3'}")
+    for k in ("true_peak", "take_level"):
+        bad = sorted(r["file"] for r in final if k in r["why"])
+        if bad:
+            print(f"{k.upper()}: {', '.join(bad)}")
+    warned = sorted(f"{r['file']} ({', '.join(r['warn'])})" for r in final if r["warn"])
+    if warned:
+        print(f"warnings (fix if cheap, or listen): {'; '.join(warned)}")
+    if a.phone:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(final_dir / "soundboard.mp3"), "-af", PHONE_AF, "-ac", "1",
+                        str(final_dir / "soundboard-phone.wav")], check=True)
+        print(f"phone soundboard: {final_dir / 'soundboard-phone.wav'}")
+    if a.listen_set:
+        n = listen_set(final, final_dir, Path(a.listen_set))
+        print(f"listening set: {n} sound(s) + 2 controls in {a.listen_set} (key.json says which is which)")
+    print(f"soundboard: {final_dir / 'soundboard.mp3'}")
 
 
 if __name__ == "__main__":
