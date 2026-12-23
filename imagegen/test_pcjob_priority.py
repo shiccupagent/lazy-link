@@ -30,7 +30,7 @@ class Priority(Base):
     def pick(self, lane="", **k):
         return self.pc.job_priority(argparse.Namespace(**k), lane)
 
-    def test_art_and_voice_senders_go_above(self):
+    def test_voice_and_music_senders_go_above(self):
         self.assertEqual(self.pick(priority="auto"), "above")
         self.assertEqual(self.pick(priority="auto", vram_gb=6.0), "above")
 
@@ -59,12 +59,15 @@ class Priority(Base):
             self.pick(priority="auto")
 
     def test_which_senders_ask(self):
-        """Image, voice and music senders ask; film renders, Blender and the local language model do not."""
+        """Voice senders and the music recipe ask; pictures, clips, film renders, Blender and the local language model do not."""
         asks = {f: 'priority="auto"' in (REPO / f).read_text() for f in (
             "imagegen/imagegen.py", "voice/describe.py", "voice/speak.py", "voice/clone.py", "voice/tryvoice.py",
             "imagegen/pcsubmit.py", "video/webvideo.py", "video/fluid.py", "local/local.py")}
         self.assertEqual([f for f, y in asks.items() if not y],
-                         ["imagegen/pcsubmit.py", "video/webvideo.py", "video/fluid.py", "local/local.py"])
+                         ["imagegen/imagegen.py", "imagegen/pcsubmit.py", "video/webvideo.py", "video/fluid.py", "local/local.py"])
+        recipes = json.loads((REPO / "imagegen/models.json").read_text())["recipes"]
+        self.assertEqual({k: r["priority"] for k, r in recipes.items() if "priority" in r}, {"music3": "auto"})
+        self.assertIn('priority=r.get("priority")', (REPO / "imagegen/imagegen.py").read_text())
 
     def test_job_json(self):
         def js(*a, **k):

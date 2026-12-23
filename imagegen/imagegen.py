@@ -109,7 +109,9 @@ def send(files, ps1, want, name, out, timeout, sh=None, warm=False, secrets=(), 
     warm=True: ComfyUI jobs; the Windows runner keeps ComfyUI up for the next one (LAZY_WARM=0 turns it off).
     secrets: environment variable names (set by your key manager) copied to the PC's secrets/ folder for this job
     over ssh stdin, and removed again when it ends, whatever happened; the job deletes each one on reading.
-    priority="auto": image, voice and music jobs, whose few CPU threads must not wait behind tests (pcjob job_priority)."""
+    priority: "auto" for voice jobs, whose few CPU threads must not wait behind tests (pcjob job_priority). A recipe asks with
+    "priority": "auto" in models.json. Pictures do not: no gain with 9 to 16 of 20 cores busy (2026-12-23); every core
+    busy, where voice gained most, was never measured for them."""
     pc = load_pcjob()
     if pc.POSIX and sh is None:   # refuse before pc.wake(): nothing is woken for a command with no POSIX script
         sys.exit(f"imagegen: this command has no {pc.OS_NAME} script yet")
@@ -195,7 +197,7 @@ def run(asks, keys, out, timeout, inputs=()):
     with tempfile.TemporaryDirectory() as td:
         a = Path(td) / "asks.json"
         json.dump(asks, open(a, "w"), indent=1)
-        send([HERE / "models.json", HERE / "pc" / "batch.py", a, *inputs], RUN_PS1, keys, "imagegen", out, timeout, sh=RUN_SH, warm=True, priority="auto")
+        send([HERE / "models.json", HERE / "pc" / "batch.py", a, *inputs], RUN_PS1, keys, "imagegen", out, timeout, sh=RUN_SH, warm=True)
     t = json.loads((out / "timings.json").read_text(encoding="utf-8-sig"))
     print(f"ComfyUI start {t['comfy_boot_s']} s ({t.get('comfy', 'own')})")
     for r in t["runs"]:
@@ -342,7 +344,7 @@ def make(key, asks, out, timeout):
         if r.get("fit") == "music":   # exact length and loop-ready on the PC (pc/fit_music.py)
             files.append(HERE / "pc" / "fit_music.py")
         files += pics
-        send(files, RUN_PS1, {"recipe": key}, f"imagegen-{key}", out, timeout, sh=RUN_SH, warm=True, priority="auto")
+        send(files, RUN_PS1, {"recipe": key}, f"imagegen-{key}", out, timeout, sh=RUN_SH, warm=True, priority=r.get("priority"))
     t = json.loads((out / "timings.json").read_text(encoding="utf-8-sig"))
     print(f"ComfyUI start {t['comfy_boot_s']} s ({t.get('comfy', 'own')})")
     for row in t["runs"]:

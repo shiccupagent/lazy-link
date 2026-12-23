@@ -911,9 +911,10 @@ def note_sent(job_id, src, a):
 def job_priority(a, lane):
     """job.json "priority": "above", or None (not said: the runner runs it at Normal). "above" is Above Normal CPU
     priority on a Windows PC, so tests and other work beside a job cannot starve the few threads that feed the card
-    (2026-12-22: a voice job took 5 times as long beside 8 tests). The image, voice and music senders ask for "auto":
-    above, unless config.json "gpu_priority" is "normal". Every other job stays at normal: a film render or Blender keeps
-    many cores busy itself and would starve the tests instead. "auto" is also normal where it cannot be (another
+    (2026-12-22: a voice job took 5 times as long beside 8 tests). The voice senders and the music recipe ask for
+    "auto": above, unless config.json "gpu_priority" is "normal". Every other job stays at normal: pictures gained nothing
+    with 9 to 16 of 20 cores busy (2026-12-23; never measured with every core busy, where voice gained most), and a film
+    render or Blender keeps many cores busy itself and would starve the tests. "auto" is also normal where it cannot be (another
     system, a lane job, a job that says it uses no graphics memory); "above" is refused there."""
     asked = getattr(a, "priority", None) or "normal"
     on = CFG.get("gpu_priority", "above")
@@ -1542,7 +1543,7 @@ def main():
     r.add_argument("--vram-gb", type=float, default=None, help="GB of graphics memory the job needs free before the main "
                    "runner starts it (0 = it does not use the card; default: the card less 8 GB)")
     r.add_argument("--priority", choices=["auto", "above", "normal"], default="normal", help="CPU priority on a Windows PC. "
-                   "auto: for a voice, image or music job, above normal unless config.json \"gpu_priority\" is \"normal\" "
+                   "auto: for a voice or music job, above normal unless config.json \"gpu_priority\" is \"normal\" "
                    "(default: normal)")
     r.add_argument("--first", action="store_true", help="go ahead of every queued job without --first (oldest first "
                    "among them); for a deadline, not for everyday work")

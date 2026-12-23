@@ -49,11 +49,14 @@ A scheduled task (the *runner*) runs as `lazylink` from boot, whether or not any
   `LAZY_WARM=0` on the Mac turns it off. Tested by `pc/test-runner-warm.ps1` on the PC.
 - raises itself (and so its jobs) from a scheduled task's Below Normal CPU, Low I/O and Low memory priority to Normal (Windows):
   on 2026-11-21 busy normal-priority tests cut its disk reads from ~5000/s to 35/s, so ComfyUI took 10 min to start and the queue stalled.
-- runs image, voice and music jobs at Above Normal CPU priority (Windows), so other work on the PC cannot starve the few threads that
-  feed the card (on 2026-12-22, beside 8 test jobs, a voice job took 5 times as long and the card sat at its idle clock). The sender asks
+- runs voice and music jobs at Above Normal CPU priority (Windows), so other work on the PC cannot starve the few threads that
+  feed the card (on 2026-12-22, beside 8 test jobs, a voice job took 5 times as long and the card sat at its idle clock;
+  on 2026-12-23, with every core busy, 3 voice lines took 39 to 47 s above normal and 286 to 664 s at normal). The sender asks
   for it (job.json `"priority": "above"`); the runner raises the job, everything it starts and the warm ComfyUI, looking every 2 s,
   because Windows starts a child of an Above Normal process at Normal. If Windows refuses, the job runs at Normal and says so in
-  `pcjob status` and its log. Every other job stays at Normal: film renders and Blender keep many cores busy and would starve the rest.
+  `pcjob status` and its log. Every other job stays at Normal. Film renders and Blender keep many cores busy
+  and would starve the rest. Pictures gained nothing with 9 to 16 of 20 cores busy (41 to 57 s above, 48 to 54 s at normal), but were
+  never measured with every core busy: measure that before saying they never need it.
   Tested by `pc/test-runner-priority.ps1` on the PC.
 The Mac checks the status and fetches the results when it's done. Every waiting `pcjob` on the Mac shares one read of the PC's queue (`.pc-snapshot.json`), looked at every 15 s while a job runs or is next, every 60 s while it waits behind others and every 150 s while the PC holds its queue: on 2026-12-09 twenty waiters each checking every 10 s opened 36 PowerShells on the PC while its owner was using it.
 
