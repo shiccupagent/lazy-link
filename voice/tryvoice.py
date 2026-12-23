@@ -236,7 +236,7 @@ def main():
         files = [HERE / "pc" / "tryvoice_pc.py", HERE / "pc" / "listen_pc.py", t / "engine.json", t / "run.json", t / "lines.json"]
         if a.ref:
             files.append((Path(a.ref), "ref.wav"))
-        imagegen.send(files, ps1(), [], f"voice-try-{a.engine}", out, a.timeout)
+        imagegen.send(files, ps1(), [], f"voice-try-{a.engine}", out, a.timeout, priority="auto")
     timing_p = out / "timing.json"
     if not timing_p.exists():
         sys.exit(f"tryvoice: no timing.json came back; see the job log in {out}")

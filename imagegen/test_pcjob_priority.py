@@ -7,7 +7,7 @@ import json
 import time
 import unittest
 
-from test_pcjob_release import load_pcjob
+from test_pcjob_release import REPO, load_pcjob
 
 
 class Base(unittest.TestCase):
@@ -30,20 +30,23 @@ class Priority(Base):
     def pick(self, lane="", **k):
         return self.pc.job_priority(argparse.Namespace(**k), lane)
 
-    def test_graphics_jobs_go_above_by_default(self):
-        self.assertEqual(self.pick(), "above")   # Python callers whose Namespace has neither field
-        self.assertEqual(self.pick(vram_gb=None, priority=None), "above")
-        self.assertEqual(self.pick(vram_gb=6.0), "above")
+    def test_art_and_voice_senders_go_above(self):
+        self.assertEqual(self.pick(priority="auto"), "above")
+        self.assertEqual(self.pick(priority="auto", vram_gb=6.0), "above")
 
-    def test_who_stays_normal(self):
-        self.assertIsNone(self.pick(vram_gb=0.0))           # says it does not use the card
-        self.assertIsNone(self.pick(lane="test"))
+    def test_every_other_job_stays_normal(self):
+        self.assertIsNone(self.pick())                      # a caller whose Namespace has neither field
+        self.assertIsNone(self.pick(vram_gb=10.0))          # a film set: it uses the card, but nobody asked
         self.assertIsNone(self.pick(priority="normal"))
+
+    def test_auto_gives_way(self):
+        self.assertIsNone(self.pick(priority="auto", vram_gb=0.0))
+        self.assertIsNone(self.pick(lane="test", priority="auto"))
         self.pc.CFG = {"gpu_priority": "normal"}            # the switch for every job
-        self.assertIsNone(self.pick(vram_gb=6.0))
+        self.assertIsNone(self.pick(priority="auto"))
         self.assertEqual(self.pick(priority="above"), "above")
         self.pc.CFG, self.pc.OS_NAME = {}, "linux"
-        self.assertIsNone(self.pick())
+        self.assertIsNone(self.pick(priority="auto"))
 
     def test_asking_for_what_cannot_be_is_refused(self):
         with self.assertRaisesRegex(SystemExit, "test lane"):
@@ -53,7 +56,15 @@ class Priority(Base):
             self.pick(priority="above")
         self.pc.OS_NAME, self.pc.CFG = "windows", {"gpu_priority": "high"}
         with self.assertRaisesRegex(SystemExit, "gpu_priority"):
-            self.pick()
+            self.pick(priority="auto")
+
+    def test_which_senders_ask(self):
+        """Image, voice and music senders ask; film renders, Blender and the local language model do not."""
+        asks = {f: 'priority="auto"' in (REPO / f).read_text() for f in (
+            "imagegen/imagegen.py", "voice/describe.py", "voice/speak.py", "voice/clone.py", "voice/tryvoice.py",
+            "imagegen/pcsubmit.py", "video/webvideo.py", "video/fluid.py", "local/local.py")}
+        self.assertEqual([f for f, y in asks.items() if not y],
+                         ["imagegen/pcsubmit.py", "video/webvideo.py", "video/fluid.py", "local/local.py"])
 
     def test_job_json(self):
         def js(*a, **k):

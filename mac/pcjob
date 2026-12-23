@@ -10,7 +10,7 @@ $env:FFMPEG and $env:BLENDER point at those tools when the PC has them. The PC's
 the Mac sleeping never kills a job.
 
   pcjob pair PC_ADDRESS [--os windows|linux|mac]   first time: check the PC's fingerprint, write ~/.ssh/config + config.json
-  pcjob run DIR [--name N] [--timeout S] [--wait] [--fetch DEST] [--cheap] [--lane test] [--vram-gb G] [--priority above|normal]
+  pcjob run DIR [--name N] [--timeout S] [--wait] [--fetch DEST] [--cheap] [--lane test] [--vram-gb G] [--priority auto|above|normal]
                                  send a job (wakes the PC). The main runner starts it only when the graphics card has
                                  G GB free (0 = the job does not use it; default: the card less 8 GB)
                                  (--lane test: a short CPU/browser job, at most 15 min, run beside the GPU job by the
@@ -909,23 +909,23 @@ def note_sent(job_id, src, a):
 
 
 def job_priority(a, lane):
-    """job.json "priority": "above", or None (not said: the runner runs it at Normal). A graphics card job on a Windows PC
-    gets Above Normal CPU priority, so tests and other work beside it cannot starve the few threads that feed the card
-    (2026-12-22: a voice job took 5 times as long beside 8 tests). --priority on one job, else config.json
-    "gpu_priority" ("above", the default, or "normal"). Never a lane job, or one that says it uses no graphics memory."""
-    asked = getattr(a, "priority", None)
-    want = asked or CFG.get("gpu_priority", "above")
-    if want not in ("above", "normal"):
-        sys.exit(f'pcjob: config.json "gpu_priority" is "above" or "normal", not {want!r}')
-    if want == "normal":
+    """job.json "priority": "above", or None (not said: the runner runs it at Normal). "above" is Above Normal CPU
+    priority on a Windows PC, so tests and other work beside a job cannot starve the few threads that feed the card
+    (2026-12-22: a voice job took 5 times as long beside 8 tests). The image, voice and music senders ask for "auto":
+    above, unless config.json "gpu_priority" is "normal". Every other job stays at normal: a film render or Blender keeps
+    many cores busy itself and would starve the tests instead. "auto" is also normal where it cannot be (another
+    system, a lane job, a job that says it uses no graphics memory); "above" is refused there."""
+    asked = getattr(a, "priority", None) or "normal"
+    on = CFG.get("gpu_priority", "above")
+    if on not in ("above", "normal"):
+        sys.exit(f'pcjob: config.json "gpu_priority" is "above" or "normal", not {on!r}')
+    if asked == "normal" or (asked == "auto" and (on == "normal" or getattr(a, "vram_gb", None) == 0)):
         return None
     why = ("only a Windows PC's runner can do it" if OS_NAME != "windows" else
            f"a {lane} lane job always runs at normal" if lane else None)
-    if why:
-        if asked:
-            sys.exit(f"pcjob: --priority above: {why}")
-        return None
-    return None if getattr(a, "vram_gb", None) == 0 and not asked else "above"
+    if why and asked == "above":
+        sys.exit(f"pcjob: --priority above: {why}")
+    return None if why else "above"
 
 
 def cmd_run(a):
@@ -1541,8 +1541,9 @@ def main():
                    "the GPU job instead of behind it (Windows PC)")
     r.add_argument("--vram-gb", type=float, default=None, help="GB of graphics memory the job needs free before the main "
                    "runner starts it (0 = it does not use the card; default: the card less 8 GB)")
-    r.add_argument("--priority", choices=["above", "normal"], default=None, help="CPU priority on a Windows PC (default: "
-                   "above normal for a job that uses the graphics card, unless config.json \"gpu_priority\" is \"normal\")")
+    r.add_argument("--priority", choices=["auto", "above", "normal"], default="normal", help="CPU priority on a Windows PC. "
+                   "auto: for a voice, image or music job, above normal unless config.json \"gpu_priority\" is \"normal\" "
+                   "(default: normal)")
     r.add_argument("--first", action="store_true", help="go ahead of every queued job without --first (oldest first "
                    "among them); for a deadline, not for everyday work")
     for n in ("status", "log", "cancel", "rm"):

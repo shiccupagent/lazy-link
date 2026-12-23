@@ -40,7 +40,7 @@ Holds: the oldest queued job waits, and `pcjob list` says why (runner<-lane>.hol
     process holds, so a warm server of ours is freed (or stopped) before the card is judged full.
 A running job is never stopped by a hold.
 
-Priority: a job whose job.json says "priority": "above" (pcjob asks for it on graphics card jobs) runs at Above Normal CPU
+Priority: a job whose job.json says "priority": "above" (pcjob asks for it on image, voice and music jobs) runs at Above Normal CPU
 priority, with everything it starts and the warm server it uses; every other job runs at Normal, and lane jobs always do.
 #>
 param([ValidatePattern('^[a-z]{0,12}$')][string]$Lane = '')

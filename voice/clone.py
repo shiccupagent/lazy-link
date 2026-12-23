@@ -192,7 +192,7 @@ def main():
         files = [HERE / "pc" / "clone_pc.py", HERE / "chatterbox.json", Path(td) / "asks.json"] + \
                 [(refs / f"{x['id']}.wav", f"refs/{x['id']}.wav") for x in asks]
         made = Path(td) / "made"
-        imagegen.send(files, CLONE_PS1, [], "voice-clone", made, 1800)
+        imagegen.send(files, CLONE_PS1, [], "voice-clone", made, 1800, priority="auto")
         for n, v in enumerate(voices, 1):
             if (made / f"{v['id']}.wav").is_file():
                 for src, label in ((refs / f"{v['id']}.wav", "your recording"), (made / f"{v['id']}.wav", "AI copy")):

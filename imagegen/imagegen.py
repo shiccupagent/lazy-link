@@ -104,11 +104,12 @@ def warm_spec():
             "free": {"path": "/free", "body": {"unload_models": True, "free_memory": True}}}
 
 
-def send(files, ps1, want, name, out, timeout, sh=None, warm=False, secrets=()):
+def send(files, ps1, want, name, out, timeout, sh=None, warm=False, secrets=(), priority=None):
     """Run a job on the PC: ps1 is the Windows script, sh the POSIX job.sh (Linux or Mac). Every command passes both.
     warm=True: ComfyUI jobs; the Windows runner keeps ComfyUI up for the next one (LAZY_WARM=0 turns it off).
     secrets: environment variable names (set by your key manager) copied to the PC's secrets/ folder for this job
-    over ssh stdin, and removed again when it ends, whatever happened; the job deletes each one on reading."""
+    over ssh stdin, and removed again when it ends, whatever happened; the job deletes each one on reading.
+    priority="auto": image, voice and music jobs, whose few CPU threads must not wait behind tests (pcjob job_priority)."""
     pc = load_pcjob()
     if pc.POSIX and sh is None:   # refuse before pc.wake(): nothing is woken for a command with no POSIX script
         sys.exit(f"imagegen: this command has no {pc.OS_NAME} script yet")
@@ -120,7 +121,7 @@ def send(files, ps1, want, name, out, timeout, sh=None, warm=False, secrets=()):
     try:
         for n in secrets:
             pc.put_secret(n)
-        _send(pc, files, ps1, want, name, out, timeout, sh, warm)
+        _send(pc, files, ps1, want, name, out, timeout, sh, warm, priority)
     finally:
         while left:
             pc.drop_secret(left.pop())
@@ -147,7 +148,7 @@ def stage(src, dst, seen):
     shutil.copy(src, dst)
 
 
-def _send(pc, files, ps1, want, name, out, timeout, sh, warm):
+def _send(pc, files, ps1, want, name, out, timeout, sh, warm, priority=None):
     # The staged folder lives only until pcjob has sent its tar; the wait for the job (hours, in a busy queue) holds
     # nothing on disk (2026-11-27: 12 web-video jobs of the same ~400 MB page each kept a full copy in $TMPDIR while
     # they queued, 4.6 GB in all).
@@ -165,7 +166,7 @@ def _send(pc, files, ps1, want, name, out, timeout, sh, warm):
             json.dump(warm_spec(), open(job / "warm.json", "w"), sort_keys=True)
         # the PC-side scripts read your extra model folders from here (config.json, never anything else)
         json.dump({"extra_model_folders": pc.CFG.get("extra_model_folders", {})}, open(job / "link.json", "w"))
-        a = Namespace(dir=str(job), name=name, timeout=timeout, wait=False, fetch=None)
+        a = Namespace(dir=str(job), name=name, timeout=timeout, wait=False, fetch=None, priority=priority)
         job_id = pc.cmd_run(a)   # sends it and returns; run sets a.timeout when it was None
     a.fetch = str(out)
     pc.finish(job_id, a)
@@ -194,7 +195,7 @@ def run(asks, keys, out, timeout, inputs=()):
     with tempfile.TemporaryDirectory() as td:
         a = Path(td) / "asks.json"
         json.dump(asks, open(a, "w"), indent=1)
-        send([HERE / "models.json", HERE / "pc" / "batch.py", a, *inputs], RUN_PS1, keys, "imagegen", out, timeout, sh=RUN_SH, warm=True)
+        send([HERE / "models.json", HERE / "pc" / "batch.py", a, *inputs], RUN_PS1, keys, "imagegen", out, timeout, sh=RUN_SH, warm=True, priority="auto")
     t = json.loads((out / "timings.json").read_text(encoding="utf-8-sig"))
     print(f"ComfyUI start {t['comfy_boot_s']} s ({t.get('comfy', 'own')})")
     for r in t["runs"]:
@@ -341,7 +342,7 @@ def make(key, asks, out, timeout):
         if r.get("fit") == "music":   # exact length and loop-ready on the PC (pc/fit_music.py)
             files.append(HERE / "pc" / "fit_music.py")
         files += pics
-        send(files, RUN_PS1, {"recipe": key}, f"imagegen-{key}", out, timeout, sh=RUN_SH, warm=True)
+        send(files, RUN_PS1, {"recipe": key}, f"imagegen-{key}", out, timeout, sh=RUN_SH, warm=True, priority="auto")
     t = json.loads((out / "timings.json").read_text(encoding="utf-8-sig"))
     print(f"ComfyUI start {t['comfy_boot_s']} s ({t.get('comfy', 'own')})")
     for row in t["runs"]:

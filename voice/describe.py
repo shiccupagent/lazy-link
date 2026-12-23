@@ -172,7 +172,7 @@ def main():
         sent = Path(td) / "sentences.json"
         sent.write_text(json.dumps(jobs, indent=1), encoding="utf-8")
         send = [HERE / "pc" / "describe_pc.py", HERE / "pc" / "check_pc.py", HERE / "ming.json", sent] + files
-        imagegen.send(send, ps1, [], "voice-describe", out, a.timeout)
+        imagegen.send(send, ps1, [], "voice-describe", out, a.timeout, priority="auto")
     join = json.loads((out / "report.json").read_text(encoding="utf-8"))
     timing_path = out / "timing.json"
     timing = json.loads(timing_path.read_text(encoding="utf-8")) if timing_path.exists() else {}

@@ -110,7 +110,7 @@ def main():
         (Path(td) / "sentences.json").write_text(json.dumps(jobs, indent=1))
         files = [HERE / "pc" / "speak_pc.py", HERE / "pc" / "check_pc.py", HERE / "chatterbox.json", Path(td) / "sentences.json"] + \
                 [(HERE / "refs" / f"{v}.wav", f"refs/{v}.wav") for v in voices]
-        imagegen.send(files, PS1.replace("ROUNDS", str(a.rounds)), [], "voice-speak", Path(a.out).expanduser().resolve(), 4 * 3600)
+        imagegen.send(files, PS1.replace("ROUNDS", str(a.rounds)), [], "voice-speak", Path(a.out).expanduser().resolve(), 4 * 3600, priority="auto")
     rep = json.loads((Path(a.out) / "report.json").read_text())
     low = [r for r in rep if not r.get("exact")]
     print(f"{len(rep) - len(low)} of {len(rep)} sentences heard word for word" + (":" if low else ""))

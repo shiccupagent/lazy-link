@@ -13,7 +13,7 @@
  "rest": "sleep",
  "_rest_doc": "how pcjob puts the PC down (pcjob sleep, and after a job it woke the PC for): sleep (default) or hibernate (Windows: fully off, no sleep light; test that `pcjob wake` wakes it from hibernate before you pick it). pcjob never checks the PC afterwards: a check can wake it.",
  "gpu_priority": "above",
- "_gpu_priority_doc": "CPU priority of jobs that use the graphics card, on a Windows PC: above (default) or normal",
+ "_gpu_priority_doc": "CPU priority of image, voice and music jobs, on a Windows PC: above (default) or normal",
  "extra_model_folders": {
   "_doc": "optional: model folders you already have on the PC (ComfyUI layout), read-only, so nothing downloads twice",
   "diffusion_models": [
