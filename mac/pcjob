@@ -10,7 +10,7 @@ $env:FFMPEG and $env:BLENDER point at those tools when the PC has them. The PC's
 the Mac sleeping never kills a job.
 
   pcjob pair PC_ADDRESS [--os windows|linux|mac]   first time: check the PC's fingerprint, write ~/.ssh/config + config.json
-  pcjob run DIR [--name N] [--timeout S] [--wait] [--fetch DEST] [--cheap] [--lane test] [--vram-gb G]
+  pcjob run DIR [--name N] [--timeout S] [--wait] [--fetch DEST] [--cheap] [--lane test] [--vram-gb G] [--priority above|normal]
                                  send a job (wakes the PC). The main runner starts it only when the graphics card has
                                  G GB free (0 = the job does not use it; default: the card less 8 GB)
                                  (--lane test: a short CPU/browser job, at most 15 min, run beside the GPU job by the
@@ -297,9 +297,10 @@ def op_mkdir_job(job_id):
             "mkdir -p " + q(JOBS + "/" + job_id))
 
 
-def op_mark_ready(job_id, timeout_s, lane="", vram_gb=None, first=False):
+def op_mark_ready(job_id, timeout_s, lane="", vram_gb=None, first=False, priority=None):
     js = json.dumps({"timeout_s": timeout_s, **({"lane": lane} if lane else {}),
-                     **({"vram_gb": vram_gb} if vram_gb is not None else {})})
+                     **({"vram_gb": vram_gb} if vram_gb is not None else {}),
+                     **({"priority": priority} if priority else {})})
     d = JOBS + "/" + job_id
     # the lane and first files go before 'ready': the runners pick a job by them the moment 'ready' appears
     return ((f"Set-Content '{JOBS}/{job_id}/lane' '{lane}'; " if lane else "") +
@@ -907,6 +908,26 @@ def note_sent(job_id, src, a):
         print(f"pcjob: could not note what {job_id} makes ({e})", file=sys.stderr)
 
 
+def job_priority(a, lane):
+    """job.json "priority": "above", or None (not said: the runner runs it at Normal). A graphics card job on a Windows PC
+    gets Above Normal CPU priority, so tests and other work beside it cannot starve the few threads that feed the card
+    (2026-12-22: a voice job took 5 times as long beside 8 tests). --priority on one job, else config.json
+    "gpu_priority" ("above", the default, or "normal"). Never a lane job, or one that says it uses no graphics memory."""
+    asked = getattr(a, "priority", None)
+    want = asked or CFG.get("gpu_priority", "above")
+    if want not in ("above", "normal"):
+        sys.exit(f'pcjob: config.json "gpu_priority" is "above" or "normal", not {want!r}')
+    if want == "normal":
+        return None
+    why = ("only a Windows PC's runner can do it" if OS_NAME != "windows" else
+           f"a {lane} lane job always runs at normal" if lane else None)
+    if why:
+        if asked:
+            sys.exit(f"pcjob: --priority above: {why}")
+        return None
+    return None if getattr(a, "vram_gb", None) == 0 and not asked else "above"
+
+
 def cmd_run(a):
     src = Path(a.dir).resolve()
     script = "job.sh" if POSIX else "job.ps1"
@@ -925,6 +946,7 @@ def cmd_run(a):
         a.timeout = 3600
     if getattr(a, "vram_gb", None) is not None and not 0 <= a.vram_gb <= 1024:
         sys.exit(f"pcjob: --vram-gb takes 0 (no graphics card) up to the card's size, not {a.vram_gb}")
+    priority = job_priority(a, lane)
     while True:   # never wake or reach the PC under a hold, even one set again a moment after it was lifted
         wait_quiet_clear()
         wait_for_cheap(getattr(a, "cheap", False))
@@ -959,7 +981,7 @@ def cmd_run(a):
         on_pc(op_mkdir_job, job_id)
         print(f"sending {job_id} ({size / 1e6:.1f} MB)")
         scp(str(tar), f"{HOST}:{JOBS}/{job_id}/in.tar")
-    on_pc(op_mark_ready, job_id, a.timeout, lane, getattr(a, "vram_gb", None), bool(getattr(a, "first", False)))
+    on_pc(op_mark_ready, job_id, a.timeout, lane, getattr(a, "vram_gb", None), bool(getattr(a, "first", False)), priority)
     note_sent(job_id, src, a)
     print(job_id)
     if a.wait or a.fetch:
@@ -1344,9 +1366,13 @@ def cmd_sleep(a):
     hib = rest_hibernates(a)
     if in_use() and not (a and a.nobody_there):
         sys.exit("pcjob: someone is signed in and using the PC (unlocked); not putting it to sleep")
-    busy = on_pc(op_busy_jobs)
-    if busy != "0":
-        sys.exit(f"pcjob: {busy} job(s) queued or running; not putting the PC to sleep")
+    held = 0
+    if getattr(a, "keep_queue", False):
+        held = queue_can_stay()
+    else:
+        busy = on_pc(op_busy_jobs)
+        if busy != "0":
+            sys.exit(f"pcjob: {busy} job(s) queued or running; not putting the PC to sleep")
     try:  # the PC drops the link as it sleeps, so this call never returns cleanly
         on_pc(op_sleep, hib, check=False, timeout=20)
     except SystemExit as err:   # a hung ssh (see ps/sh) is the PC going down, not a failure
@@ -1356,7 +1382,24 @@ def cmd_sleep(a):
     # card wakes on more than the magic packet, and a check during hibernate can cancel it (macsuperchat 2026-11-06:
     # the 5 s check, or the next one, woke the PC). `pcjob quiet HH:MM` keeps every other command off it too.
     state = "hibernate" if hib else "sleep"
-    print(f"sent {state} to the PC; not checked, since a check can wake it (`pcjob quiet HH:MM` keeps others off it)")
+    print(f"sent {state} to the PC; not checked, since a check can wake it (`pcjob quiet HH:MM` keeps others off it)"
+          + (f"; {held} queued job(s) wait there for the pause to end" if held else ""))
+
+
+def queue_can_stay():
+    """For `sleep --keep-queue`: how many jobs are queued on the PC. Exits when one runs, or when queued jobs could start
+    before the PC is down because no `pcjob pause` holds them."""
+    jobs = "\n".join(on_pc(op_list_jobs, ln) for ln in ("", *(LANES if OS_NAME == "windows" else ())))
+    running = re.findall(r"^(?:running|cancelling)\s+(\S+)", jobs, re.M)
+    if running:
+        sys.exit(f"pcjob: {', '.join(running)} still running; not putting the PC to sleep")
+    queued = len(re.findall(r"^queued\s", jobs, re.M))
+    if queued:
+        ends = re.search(r"^pause\t\s*(\d+)", on_pc(op_holds, check=False), re.M)
+        if not ends or int(ends.group(1)) <= time.time() + 60:
+            sys.exit(f"pcjob: {queued} job(s) queued and no pause holds them, so one could start as the PC goes down; "
+                     "run `pcjob pause HH:MM` first")
+    return queued
 
 
 def cmd_push_runner(a):
@@ -1498,6 +1541,8 @@ def main():
                    "the GPU job instead of behind it (Windows PC)")
     r.add_argument("--vram-gb", type=float, default=None, help="GB of graphics memory the job needs free before the main "
                    "runner starts it (0 = it does not use the card; default: the card less 8 GB)")
+    r.add_argument("--priority", choices=["above", "normal"], default=None, help="CPU priority on a Windows PC (default: "
+                   "above normal for a job that uses the graphics card, unless config.json \"gpu_priority\" is \"normal\")")
     r.add_argument("--first", action="store_true", help="go ahead of every queued job without --first (oldest first "
                    "among them); for a deadline, not for everyday work")
     for n in ("status", "log", "cancel", "rm"):
@@ -1528,6 +1573,8 @@ def main():
     how = sl.add_mutually_exclusive_group()
     how.add_argument("--hibernate", action="store_true", help="hibernate: fully off, no blinking sleep light (Windows)")
     how.add_argument("--sleep", action="store_true", help='sleep, whatever config.json "rest" says')
+    sl.add_argument("--keep-queue", action="store_true", help="go down with jobs still queued (a `pcjob pause` must hold "
+                    "them); a running job still stops it")
     sl.add_argument("--nobody-there", action="store_true", help="only when you know nobody is at the PC (session left unlocked); hibernate keeps their windows")
     a = p.parse_args()
     if a.cmd == "ping":

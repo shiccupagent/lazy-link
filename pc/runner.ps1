@@ -39,6 +39,9 @@ Holds: the oldest queued job waits, and `pcjob list` says why (runner<-lane>.hol
     else the whole card less 8 GB. Checked again each minute. Windows does not say how much of the card each
     process holds, so a warm server of ours is freed (or stopped) before the card is judged full.
 A running job is never stopped by a hold.
+
+Priority: a job whose job.json says "priority": "above" (pcjob asks for it on graphics card jobs) runs at Above Normal CPU
+priority, with everything it starts and the warm server it uses; every other job runs at Normal, and lane jobs always do.
 #>
 param([ValidatePattern('^[a-z]{0,12}$')][string]$Lane = '')
 $ErrorActionPreference = 'Stop'
@@ -129,6 +132,48 @@ public static class Native {
         if (!AssignProcessToJobObject(job, proc)) throw new Exception("AssignProcessToJobObject failed " + Marshal.GetLastWin32Error());
     }
     public static bool Kill(IntPtr job) { return TerminateJobObject(job, 1); }
+    public const uint Normal = 0x20, Above = 0x8000;   // NORMAL_ and ABOVE_NORMAL_PRIORITY_CLASS
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool QueryInformationJobObject(IntPtr job, int cls, IntPtr info, uint len, IntPtr ret);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool IsProcessInJob(IntPtr proc, IntPtr job, out bool yes);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern uint GetPriorityClass(IntPtr proc);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetPriorityClass(IntPtr proc, uint cls);
+    [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr proc, out uint code);
+    // Move every process of a job object that is at priority class 'from' to 'to'; one at any other class chose it and
+    // keeps it. Returns { moved, failed, the last failure's Windows error }. The job object's own priority limit is not
+    // used: it asks for a privilege this account does not have and should not get (SE_INC_BASE_PRIORITY_NAME).
+    public static int[] MovePriority(IntPtr job, uint from, uint to) {
+        int moved = 0, failed = 0, err = 0;
+        const int max = 2048;
+        IntPtr buf = Marshal.AllocHGlobal(8 + max * IntPtr.Size);   // JOBOBJECT_BASIC_PROCESS_ID_LIST
+        try {
+            Marshal.WriteInt32(buf, 0, 0); Marshal.WriteInt32(buf, 4, 0);
+            if (!QueryInformationJobObject(job, 3, buf, (uint)(8 + max * IntPtr.Size), IntPtr.Zero)) {
+                err = Marshal.GetLastWin32Error();
+                if (err != 234) return new int[] { 0, 1, err };     // 234: more processes than fit; the list holds the first ones
+                err = 0;
+            }
+            int n = Math.Min(Marshal.ReadInt32(buf, 4), max);
+            for (int i = 0; i < n; i++) {
+                uint pid = (uint)Marshal.ReadIntPtr(buf, 8 + i * IntPtr.Size).ToInt64();
+                IntPtr p = OpenProcess(0x1200, false, pid);          // set information + query limited information
+                if (p == IntPtr.Zero) {
+                    int no = Marshal.GetLastWin32Error();
+                    if (no != 87) { failed++; err = no; }            // 87: it ended since the list was made
+                    continue;
+                }
+                try {
+                    bool mine;                                       // its number may belong to another process by now
+                    if (!IsProcessInJob(p, job, out mine) || !mine || GetPriorityClass(p) != from) continue;
+                    if (SetPriorityClass(p, to) && GetPriorityClass(p) == to) { moved++; continue; }
+                    int e = Marshal.GetLastWin32Error();
+                    uint code;                                       // 259: still running; one that just ended is no failure
+                    if (GetExitCodeProcess(p, out code) && code == 259) { failed++; err = e; }
+                } finally { CloseHandle(p); }
+            }
+        } finally { Marshal.FreeHGlobal(buf); }
+        return new int[] { moved, failed, err };
+    }
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
     [DllImport("ntdll.dll")] static extern int NtSetInformationProcess(IntPtr h, int cls, ref int info, int len);
     [DllImport("kernel32.dll")] static extern bool SetProcessInformation(IntPtr h, int cls, ref int info, int len);
@@ -408,6 +453,41 @@ function Get-Hold($next) {
     $script:GpuNext = if ($script:GpuWhy) { (Get-Date).AddSeconds(60) } else { [datetime]::MinValue }
     return $script:GpuWhy
 }
+# ---- priority ----
+# 2026-12-22: with 8 tests beside it, a voice job ran about 5 times slower than usual and the graphics card sat at its idle
+# clock (540 MHz): the job's few CPU threads, which feed the card, waited their turn among the tests'. At Above Normal
+# they go first. Windows starts a child of an Above Normal process at Normal, so the job is looked over every 2 s.
+# job.json "priority": "above", or anything else (and every lane job): normal.
+function Get-JobPriority($dir) {
+    if ($Lane) { return 'normal' }
+    try { if ((Get-Content (Join-Path $dir 'job.json') -Raw | ConvertFrom-Json).priority -eq 'above') { return 'above' } } catch {}
+    return 'normal'
+}
+# Raise what a job object holds (the job's, or the warm server's). Returns why not, or $null. Never throws: a job that
+# cannot be raised runs at Normal.
+function Get-RaiseError($job) {
+    try {
+        $r = [LazyLink.Native]::MovePriority($job, [LazyLink.Native]::Normal, [LazyLink.Native]::Above)
+        if ($r[1] -gt 0) { return "Windows error $($r[2]) on $($r[1]) process(es)" }
+        return $null
+    } catch { return "$_" }
+}
+# The warm server is not the job's child but does an image job's work, so it goes at the priority of the job it serves.
+function Reset-WarmPriority {
+    if (-not $script:Warm) { return }
+    try { [void][LazyLink.Native]::MovePriority($script:Warm.job, [LazyLink.Native]::Above, [LazyLink.Native]::Normal) }
+    catch { Write-Log "could not put warm $($script:Warm.name) back to normal priority: $_" }
+}
+# One look at a running job that asked for Above Normal. $st.priority (status.json) says what it got; the first failure
+# is noted there and in the runner's log, and in the job's own log when it ends.
+function Step-Priority($id, $dir, $st, $jobObj) {
+    $why = Get-RaiseError $jobObj
+    if (-not $why -and $script:Warm) { $why = Get-RaiseError $script:Warm.job; if ($why) { $why = "warm $($script:Warm.name): $why" } }
+    if ($why -and $st.priority -notlike 'normal:*') {
+        $st.priority = "normal: could not raise all of it ($why)"
+        try { Set-Status $dir $st; Write-Log "$id asked for above normal priority; $($st.priority)" } catch {}   # a note never fails the job
+    }
+}
 # runner<-lane>.hold = "<since> <why>" while the queue waits; gone otherwise. Logged when the reason changes.
 function Set-Hold($why) {
     if ($why -eq $script:HoldText) { return }
@@ -428,9 +508,11 @@ function Invoke-Job($dir) {
     $timeout = 3600
     try { $timeout = [int](Get-Content (Join-Path $dir 'job.json') -Raw | ConvertFrom-Json).timeout_s } catch {}
     if ($Lane -and ($timeout -le 0 -or $timeout -gt $Lanes[$Lane])) { $timeout = $Lanes[$Lane] }
-    $st = @{ id = $id; state = 'running'; started = (Get-Date -Format o); timeout_s = $timeout; pid = $null; exit = $null; seconds = $null }
+    $above = (Get-JobPriority $dir) -eq 'above'
+    $st = @{ id = $id; state = 'running'; started = (Get-Date -Format o); timeout_s = $timeout; pid = $null; exit = $null; seconds = $null
+             priority = $(if ($above) { 'above normal' } else { 'normal' }) }
     Set-Status $dir $st
-    Write-Log "start $id (timeout ${timeout}s)"
+    Write-Log "start $id (timeout ${timeout}s, priority $($st.priority))"
     $work = Join-Path $dir 'work'; $out = Join-Path $dir 'out'
     New-Item -ItemType Directory -Force $work, $out | Out-Null
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -440,6 +522,7 @@ function Invoke-Job($dir) {
         if ($rc -ne 0) { throw "tar unpack failed ($rc)" }
         if (-not (Test-Path (Join-Path $work 'job.ps1'))) { throw 'job.ps1 missing from in.tar' }
         if (-not $Lane) { Use-Warm $work }   # a lane job never touches the main runner's warm server
+        if (-not $above) { Reset-WarmPriority }
         $env:RENDER_JOB = $id; $env:RENDER_OUT = $out
         $p = Start-Process $Ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $work 'job.ps1') `
             -WorkingDirectory $work -WindowStyle Hidden -PassThru `
@@ -449,10 +532,12 @@ function Invoke-Job($dir) {
         $jobObj = [LazyLink.Native]::NewKillOnCloseJob()
         [LazyLink.Native]::Assign($jobObj, $p.Handle)   # reading Handle also keeps the exit code readable
         $st.pid = $p.Id; Set-Status $dir $st
+        if ($above) { Step-Priority $id $dir $st $jobObj }
         [void][LazyLink.Native]::SetThreadExecutionState($AWAKE)
         $end = 'done'
         while (-not $p.WaitForExit(2000)) {
             Set-Content $Beat (Get-Date -Format o)
+            if ($above) { Step-Priority $id $dir $st $jobObj }
             Skip-Cancelled (Get-OpenJobs)
             Watch-Lanes
             $why = if (Test-Path (Join-Path $dir 'cancel')) { 'cancelled' } elseif ($clock.Elapsed.TotalSeconds -gt $timeout) { 'timeout' }
@@ -472,6 +557,9 @@ function Invoke-Job($dir) {
         [void][LazyLink.Native]::SetThreadExecutionState($RELEASE)
         # Closing the job object also ends anything job.ps1 left running in the background.
         if ($jobObj -ne [IntPtr]::Zero) { [void][LazyLink.Native]::CloseHandle($jobObj) }
+        if ($st.priority -like 'normal:*') {   # now, not earlier: the job's own output would write over it
+            try { Add-Content (Join-Path $dir 'log.txt') "runner: this job asked for above normal priority and ran at $($st.priority)" } catch {}
+        }
     }
     if ((Invoke-NativeBeating $Tar -cf (Join-Path $dir 'out.tar') -C $out .) -ne 0) { $st.error = "$($st.error) packing out.tar failed".Trim() }
     $st.state = $end; $st.seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1); $st.ended = Get-Date -Format o

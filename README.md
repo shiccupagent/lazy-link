@@ -291,6 +291,9 @@ programs (a game, your own AI model) hold more than about 8 GB, the job waits an
 the two never fill the card together. `./mac/pcjob list` says why a job waits. A job that needs less can say so:
 `pcjob run DIR --vram-gb 6` (or `--vram-gb 0` for one that does not use the card).
 
+On a Windows PC, jobs that use the graphics card run at above-normal CPU priority, so other programs cannot slow them down much.
+If the PC feels sluggish while you use it, set `"gpu_priority": "normal"` in `config.json`.
+
 ## Free up the PC's job folder (optional)
 Every job leaves its folder on the PC. `./mac/pcjob prune` lists the finished ones over a week old whose results the
 Mac has already fetched, with their size; `./mac/pcjob prune --yes` removes them (`--older-than 3d` to go further back).

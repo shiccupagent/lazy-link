@@ -108,6 +108,10 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   `--vram-gb G` free (`pcjob run`; 0 = no GPU), else the whole card less 8 GB, and waits (looked at each minute) while
   other programs hold more (2026-12-02: an art job beside the owner's 19 GB model blacked out their screen).
   `pcjob list` and `wait` say why a job waits (`holding since HH:MM: ...`).
+- Graphics card jobs run at above-normal CPU priority on a Windows PC, so tests beside them cannot starve the card. One job:
+  `pcjob run DIR --priority normal|above`; every job: config.json `"gpu_priority": "normal"`. A job that does not use the
+  card must say `--vram-gb 0`, which also keeps it at normal. Tests: `pc/test-runner-priority.ps1` there, `imagegen/test_pcjob_priority.py` here.
+- `./mac/pcjob sleep --keep-queue`: put the PC down with jobs still queued, once a `pcjob pause` holds them.
 - Cheap electricity: `--cheap` on `pcjob run`, or `LAZY_CHEAP=1` before any command, holds the job until
   config.json `cheap_hours` (`"cheap_only": true` = every job). Use it for big batches that aren't urgent.
 
