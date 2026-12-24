@@ -18,7 +18,7 @@ class PausedWait(unittest.TestCase):
     def setUpClass(cls):
         cls.pc = load_pcjob()
 
-    def wait(self, starts, pause=None, lifted=None, hold="", run=60):
+    def wait(self, starts, pause=None, lifted=None, hold="", run=60, queue_max=QUEUE_MAX):
         """Wait for a job that starts `starts` min in. pause: (from, until) in min; lifted: when it is really lifted.
         -> (minutes waited, error or '', what was printed)"""
         t0 = 1_800_000_000.0
@@ -44,7 +44,7 @@ class PausedWait(unittest.TestCase):
         with mock.patch.multiple(self.pc, time=clock, status=lambda _i: {"state": state()}, snapshot=snap,
                                  patient=lambda f, *a: f(*a), on_pc=lambda *a, **k: ""), contextlib.redirect_stdout(out):
             try:
-                self.pc.cmd_wait(argparse.Namespace(id="j", max=RUN_MAX, queue_max=QUEUE_MAX))
+                self.pc.cmd_wait(argparse.Namespace(id="j", max=RUN_MAX, queue_max=queue_max))
             except SystemExit as e:
                 err = str(e)
         return at(), err, out.getvalue()
@@ -88,6 +88,20 @@ class PausedWait(unittest.TestCase):
         mins, err, out = self.wait(starts=999, hold="2026-12-24T12:00:00-06:00 the graphics card has 2 GB free")
         self.assertTrue(19.9 <= mins <= 24, mins)
         self.assertNotIn("doesn't count", out)
+
+    def test_start_now_or_never_still_gives_up_at_once(self):
+        """A 30 s limit is how two tools say "else I run it elsewhere": they must not sit through the pause."""
+        mins, err, out = self.wait(starts=36, pause=(0, 35), queue_max=30)
+        self.assertIn("gave up waiting after 30s in the queue;", err)
+        self.assertLessEqual(mins, 3)
+        self.assertNotIn("doesn't count", out)
+
+    def test_the_pause_line_is_not_read_as_the_jobs_state(self):
+        """refresh-kit takes every "<job>: ..." line as where the job is; `refresh queue list` shows it."""
+        _, _, out = self.wait(starts=10.5, pause=(0, 10))
+        line = next(x for x in out.splitlines() if "doesn't count" in x)
+        self.assertTrue(line.startswith("pcjob: the PC is paused until "), line)
+        self.assertTrue(line.endswith("(j)"), line)
 
     def test_the_run_limit_is_untouched_by_a_pause(self):
         mins, err, _ = self.wait(starts=5, pause=(0, 60), run=99999)

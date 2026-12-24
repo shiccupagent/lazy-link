@@ -107,7 +107,8 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   wait; a running job goes on). Before any GPU job the main runner also checks the card's free memory: a job needs
   `--vram-gb G` free (`pcjob run`; 0 = no GPU), else the whole card less 8 GB, and waits (looked at each minute) while
   other programs hold more (2026-12-02: an art job beside the owner's 19 GB model blacked out their screen).
-  `pcjob list` and `wait` say why a job waits (`holding since HH:MM: ...`).
+  `pcjob list` and `wait` say why a job waits (`holding since HH:MM: ...`). A pause does not use up a queued job's
+  `--queue-max` (two hours at most); a limit under 5 minutes means "start now or never" and still counts it.
 - Voice and music jobs run at above-normal CPU priority on a Windows PC, so tests beside them cannot starve the card; every
   other job stays at normal. A hand-made job of that kind asks with `pcjob run DIR --priority auto` (Python: `priority="auto"`); never
   for a film render or Blender, which would starve the tests. Pictures do not ask: no gain on 2026-12-23 with 9 to 16 of 20 cores

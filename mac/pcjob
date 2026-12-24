@@ -1048,6 +1048,7 @@ def patient(fn, *args):
 SNAPSHOT = CONFIG.with_name(".pc-snapshot.json")
 WAIT_EVERY = {"running": 15, "next": 20, "queued": 60, "held": 150}   # seconds between looks, by what the job is doing
 PAUSED_MAX = 2 * 3600   # seconds of a `pcjob pause` that a queued job's --queue-max leaves out, at most
+NOW_OR_NEVER = 300   # a --queue-max under this means "start now, or I run it elsewhere" (30 s in two tools): a pause counts
 WAITING = ("queued", "running", "cancelling")   # cancelling: the runner ends it within seconds
 
 
@@ -1142,7 +1143,8 @@ def cmd_wait(a):
     against --queue-max instead (default QUEUE_MAX), so a job stuck behind a long render is not given up on while
     it waits its turn (it used to be: the Mac stopped waiting, the job still ran later and nobody fetched it).
     Time in the queue while a `pcjob pause` is on does not count either, up to PAUSED_MAX: no job may start then, so a
-    short check with a 20-minute limit gave up behind a pause that had nothing to do with it.
+    short check with a 20-minute limit gave up behind a pause that had nothing to do with it. A --queue-max under
+    NOW_OR_NEVER counts it: that caller would rather have its answer now.
     It reads the job's own status first and when it ends; in between it looks through the shared snapshot."""
     ids_ok(a.id)
     queue_max = getattr(a, "queue_max", None) or QUEUE_MAX
@@ -1152,6 +1154,7 @@ def cmd_wait(a):
     st = patient(status, a.id)   # a job sent a moment ago may not be in the shared snapshot yet
     view, snap = None, {}
     looked, paused_until, left_out, said_pause = started, 0.0, 0.0, None
+    leave_out = PAUSED_MAX if queue_max >= NOW_OR_NEVER else 0
     while True:
         state = "running" if ran and st["state"] == "queued" else st["state"]   # status.json is replaced by delete
         label = state                                                         # and move; a look between sees 'ready'
@@ -1172,12 +1175,13 @@ def cmd_wait(a):
         now = time.time()
         if state == "queued":
             # the part of the time since the last look that the pause seen then covered
-            more = min(max(0.0, min(now, paused_until) - looked), PAUSED_MAX - left_out)
+            more = min(max(0.0, min(now, paused_until) - looked), leave_out - left_out)
             left_out, deadline = left_out + more, deadline + more
             paused_until = (snap.get("pause") or 0.0) if view and view[3] else 0.0
-            if paused_until and paused_until != said_pause and left_out < PAUSED_MAX:
-                print(f"{a.id}: the PC is paused until {datetime.fromtimestamp(paused_until):%H:%M}; "
-                      "this wait doesn't count", flush=True)
+            if paused_until and paused_until != said_pause and left_out < leave_out:
+                # not "<job>: ...": refresh-kit reads such a line as the job's state
+                print(f"pcjob: the PC is paused until {datetime.fromtimestamp(paused_until):%H:%M}; "
+                      f"this wait doesn't count ({a.id})", flush=True)
                 said_pause = paused_until
         else:
             paused_until = 0.0
