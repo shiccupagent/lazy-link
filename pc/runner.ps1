@@ -38,6 +38,8 @@ Holds: the oldest queued job waits, and `pcjob list` says why (runner<-lane>.hol
   - (main runner only) the graphics card lacks the free memory the job needs: job.json "vram_gb" (0 = no GPU use),
     else the whole card less 8 GB. Checked again each minute. Windows does not say how much of the card each
     process holds, so a warm server of ours is freed (or stopped) before the card is judged full.
+  - (lane runner only) the main runner has a film render or a video encode going, or
+  - (main runner only) the job is a video encode and the lane runner has a page check going. Both end after 30 min.
 A running job is never stopped by a hold.
 
 Priority: a job whose job.json says "priority": "above" (pcjob asks for it on image, voice and music jobs) runs at Above Normal CPU
@@ -379,6 +381,7 @@ $Inv = [Globalization.CultureInfo]::InvariantCulture
 # So a lane job waits for a render or an encode on the main lane, and an encode on the main lane waits for a page check:
 # HoldMaxMin at most. Each runner writes the name of its running job to <lane>-job; what a job is, its own job.ps1 says.
 $HoldMaxMin = 30
+$BesideFile = Join-Path $Root "runner$Suffix.beside"   # there while a lane job sent now would have to wait: `pcjob lane` says busy
 $HoldSeen = @{}   # main lane: job -> when it was first held (it may have queued for hours before it was its turn)
 $FilmRe = '(?im)^[^#\r\n]*(\brender\.mjs\b|&\s*"?\$env:BLENDER\b)'
 $EncodeRe = '(?im)^[^#\r\n]*\b(libx26[45]|libvpx(-vp9)?|libaom-av1|libsvtav1)\b'
@@ -457,9 +460,10 @@ function Get-JobText($dir) {
     if (Test-Path $p) { return [IO.File]::ReadAllText($p) }
     return [string]((& $Tar -xOf (Join-Path $dir 'in.tar') './job.ps1' 'job.ps1' 2>$null) -join "`n")   # still queued: not unpacked yet
 }
-# What the job is, when it matters here: 'film render', 'video encode', 'page check' or ''.
+# What the job is, when it matters here: 'film render', 'video encode', 'page check', '' (none of these) or '?' (no script to read yet).
 function Get-JobKind($dir) {
-    try { $t = Get-JobText $dir } catch { return '' }
+    try { $t = Get-JobText $dir } catch { return '?' }
+    if (-not $t.Trim()) { return '?' }
     if ($t -match $FilmRe) { return 'film render' }
     if ($t -match $EncodeRe) { return 'video encode' }
     if ($t -match $PageRe) { return 'page check' }
@@ -472,8 +476,16 @@ function Get-RunningJob($lane) {
         if (-not $id) { return $null }
         $dir = Join-Path $Jobs $id
         if ((Get-Content (Join-Path $dir 'status.json') -Raw -ErrorAction Stop | ConvertFrom-Json).state -ne 'running') { return $null }
-        return @{ id = $id; kind = Get-JobKind $dir }
+        $kind = Get-JobKind $dir
+        if ($kind -eq '?' -and -not $lane) { $kind = 'film render' }   # just started, its script not there yet: taken for a render, for this look
+        return @{ id = $id; kind = $kind }
     } catch { return $null }
+}
+function Set-Beside {
+    if (-not $Lane) { return }
+    $o = Get-RunningJob ''
+    if ($o -and $o.kind -in 'film render', 'video encode') { if (-not (Test-Path $BesideFile)) { Set-Content $BesideFile "$($o.kind) $($o.id)" } }
+    elseif (Test-Path $BesideFile) { Remove-Item $BesideFile -Force }
 }
 function Get-BesideHold($next) {
     if ($Lane) {
@@ -628,7 +640,7 @@ catch {
 }
 Write-Log "runner up (pid $PID; $script:Prio)"
 Add-Content $StartLog ("{0} pid {1} up" -f (Get-Date -Format s), $PID)
-Remove-Item $HoldFile -Force -ErrorAction SilentlyContinue   # a hold left by the runner before this one
+Remove-Item $HoldFile, $BesideFile -Force -ErrorAction SilentlyContinue   # a hold left by the runner before this one
 # A job left 'running' by a crash or reboot is marked failed, never silently rerun. Each runner sweeps only its own
 # lane: a lane runner keeps running its job while the main runner restarts.
 Get-ChildItem $Jobs -Directory | ForEach-Object {
@@ -659,6 +671,7 @@ while ($true) {
                        (Get-Lane $_.FullName) -eq $Lane } |
         Sort-Object @{ Expression = { -not (Test-Path (Join-Path $_.FullName 'first')) } }, CreationTime | Select-Object -First 1
     try { Watch-Warm } catch { Write-Log "warm check failed: $_"; try { Stop-Warm 'its check failed' } catch {} }
+    try { Set-Beside } catch { Write-Log "beside check failed: $_" }
     $why = $null
     try { $why = Get-Hold $next } catch { Write-Log "hold check failed: $_" }   # a broken check never blocks the queue
     Set-Hold $why

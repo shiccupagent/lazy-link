@@ -21,7 +21,7 @@ $Tar = "$env:WINDIR\System32\tar.exe"
 $a = $text.IndexOf('# ---- holds ----'); $b = $text.IndexOf('function Get-PausedUntil')
 if ($a -lt 0 -or $b -lt $a) { throw 'runner.ps1 has no holds block' }
 Invoke-Expression $text.Substring($a, $b - $a)
-foreach ($f in 'Get-PausedUntil', 'Get-GpuMemory', 'Get-JobVram', 'Clear-WarmMemory', 'Get-GpuHold', 'Get-JobFile', 'Get-JobText', 'Get-JobKind', 'Get-RunningJob', 'Get-BesideHold', 'Get-Hold', 'Set-Hold') {
+foreach ($f in 'Get-PausedUntil', 'Get-GpuMemory', 'Get-JobVram', 'Clear-WarmMemory', 'Get-GpuHold', 'Get-JobFile', 'Get-JobText', 'Get-JobKind', 'Get-RunningJob', 'Set-Beside', 'Get-BesideHold', 'Get-Hold', 'Set-Hold') {
     $fa = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $f }, $true)
     if (-not $fa) { throw "runner.ps1 has no function $f" }
     Invoke-Expression $fa.Extent.Text
@@ -116,9 +116,13 @@ try {
     Check 'after 30 minutes it starts beside the render' ($null -eq (Get-Hold $page))
     (Get-Item "$($page.FullName)\ready").LastWriteTime = Get-Date
     Main 'rooms' '& $env:BLENDER -b --factory-startup -P sets.py' 'running'
+    Set-Beside
+    Check 'and a job sent now is told so (runner.beside)' ((Get-Content $BesideFile) -eq 'film render rooms')
     Check 'Blender counts' ((Get-Hold $page) -like 'a film render runs (rooms)*')
     Main 'voice' '& python.exe -u film_pc.py   # after render.mjs' 'running'
     Check 'a voice job does not' ($null -eq (Get-Hold $page))
+    Set-Beside
+    Check 'and runner.beside goes' (-not (Test-Path $BesideFile))
     Main 'film2' $draw 'done'
     Check 'a render that ended does not' ($null -eq (Get-Hold $page))
     Set-Content (Get-JobFile '') 'gone'
@@ -148,7 +152,17 @@ try {
     Check 'a voice job does not wait for a page check' ($null -eq (Get-Hold $q2))
     $HoldSeen['phone2'] = (Get-Date).AddMinutes(-31)
     Check 'after 30 minutes the encode starts' ($null -eq (Get-Hold $q))
-    $Lane = 'test'
+    Remove-Item (Get-JobFile 'test')
+
+    # a main job that has just started: its script is still only in in.tar, or not readable at all
+    $Lane = 'test'; Set-Content "$($page.FullName)\ready" ''
+    $q3 = Queued 'film4' $draw; Set-Content "$($q3.FullName)\status.json" '{"state": "running"}'; Set-Content (Get-JobFile '') 'film4'
+    Check 'a render not unpacked yet counts' ((Get-Hold $page) -like 'a film render runs (film4)*')
+    Set-Content "$($q2.FullName)\status.json" '{"state": "running"}'; Set-Content (Get-JobFile '') 'voice2'
+    Check 'a voice job not unpacked yet does not' ($null -eq (Get-Hold $page))
+    Remove-Item "$($q3.FullName)\in.tar"; Set-Content (Get-JobFile '') 'film4'
+    Check 'no script to read yet: taken for a render' ((Get-Hold $page) -like 'a film render runs (film4)*')
+    $Lane = ''
     $Lane = ''
 
     # Set-Hold: the file says since when and why; the same reason is not rewritten; none removes it

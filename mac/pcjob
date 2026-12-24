@@ -313,15 +313,17 @@ def op_mark_ready(job_id, timeout_s, lane="", vram_gb=None, first=False, priorit
 
 
 def op_lane_state(lane):
-    """'heartbeat_age running queued' for one lane runner, in one call (age -1: it has never run)."""
+    """'heartbeat_age running queued beside' for one lane runner, in one call (age -1: it has never run; beside 1: the
+    main lane has a film render or an encode going, so a job sent now would wait for it, pc/runner.ps1 Set-Beside)."""
     return (f"$b='{ROOT}/runner-{lane}.heartbeat'; "
             "$age = if (Test-Path $b) { [int]((Get-Date)-(Get-Item $b).LastWriteTime).TotalSeconds } else { -1 }; "
             f"$r = 0; $n = 0; Get-ChildItem '{JOBS}' -Directory | ForEach-Object {{ " + PS_LANE +
             f"if ($ln -ne '{lane}' -or -not (Test-Path (Join-Path $_.FullName 'ready'))) {{ return }}; "
             "$s = Join-Path $_.FullName 'status.json'; "
             "if (Test-Path $s) { if ((Get-Content $s -Raw | ConvertFrom-Json).state -eq 'running') { $r++ } } "
-            "elseif (-not (Test-Path (Join-Path $_.FullName 'cancel'))) { $n++ } }; \"$age $r $n\"",
-            "echo -1 0 0")   # Linux and Mac PCs have no lane runner yet
+            "elseif (-not (Test-Path (Join-Path $_.FullName 'cancel'))) { $n++ } }; "
+            f"$w = [int](Test-Path '{ROOT}/runner-{lane}.beside'); \"$age $r $n $w\"",
+            "echo -1 0 0 0")   # Linux and Mac PCs have no lane runner yet
 
 
 PS_LANE = ("$lf = Join-Path $_.FullName 'lane'; "
@@ -584,12 +586,12 @@ def op_move_runner(f):
 def lane_state(lane):
     """('free' | 'busy' | 'down', heartbeat age, running, queued) for a lane runner; one ssh, never wakes the PC."""
     try:
-        age, running, queued = (int(x) for x in on_pc(op_lane_state, lane).split())
+        age, running, queued, beside = (int(x) for x in on_pc(op_lane_state, lane).split())
     except SystemExit as err:
         if not str(err.code).startswith(NO_ANSWER):
             raise
         return "down", -1, 0, 0
-    state = "down" if not 0 <= age < 60 else "busy" if running or queued else "free"
+    state = "down" if not 0 <= age < 60 else "busy" if running or queued or beside else "free"
     return state, age, running, queued
 
 
@@ -597,7 +599,8 @@ def lane_line(lane, st):
     state, age, running, queued = st
     if state == "down":
         return f"{lane} lane: down ({'never started' if age < 0 else f'heartbeat {age}s ago'})"
-    return f"{lane} lane: {state}" + (f" ({running} running, {queued} queued)" if state == "busy" else "")
+    return f"{lane} lane: {state}" + (f" ({running} running, {queued} queued)" if running or queued
+                                       else " (it waits for a film render or an encode)" if state == "busy" else "")
 
 
 def cmd_lane(a):

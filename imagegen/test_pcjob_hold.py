@@ -78,6 +78,14 @@ class Ops(unittest.TestCase):
         self.sh(self.pc.op_mark_ready, "j1", 600, "", 0.0)
         self.assertEqual(json.loads((self.tmp / "jobs" / "j1" / "job.json").read_text()), {"timeout_s": 600, "vram_gb": 0.0})
 
+    def test_lane_is_busy_while_its_jobs_would_wait_for_a_render(self):
+        for said, state, line in (("2 0 0 0", "free", "test lane: free"), ("2 1 0 1", "busy", "test lane: busy (1 running, 0 queued)"),
+                                  ("2 0 0 1", "busy", "test lane: busy (it waits for a film render or an encode)"),
+                                  ("90 0 0 1", "down", "test lane: down (heartbeat 90s ago)")):
+            self.pc.on_pc = lambda op, *a, **k: said
+            st = self.saved["lane_state"]("test")
+            self.assertEqual((st[0], self.pc.lane_line("test", st)), (state, line))
+
     def test_holds_reads_windows_times(self):
         self.pc.on_pc = lambda op, *a, **k: ("runner\t2026-12-02T19:31:05.1234567-06:00 paused until 2026-12-02 20:15\n"
                                              "runner-test\t2026-12-02T19:40:00.0000000-06:00 paused until 2026-12-02 20:15\n"
