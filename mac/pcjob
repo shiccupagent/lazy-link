@@ -1047,6 +1047,7 @@ def patient(fn, *args):
 # the others use what it read, so the PC answers about one look per WAIT_EVERY["running"] s however many wait.
 SNAPSHOT = CONFIG.with_name(".pc-snapshot.json")
 WAIT_EVERY = {"running": 15, "next": 20, "queued": 60, "held": 150}   # seconds between looks, by what the job is doing
+PAUSED_MAX = 2 * 3600   # seconds of a `pcjob pause` that a queued job's --queue-max leaves out, at most
 WAITING = ("queued", "running", "cancelling")   # cancelling: the runner ends it within seconds
 
 
@@ -1140,6 +1141,8 @@ def cmd_wait(a):
     """Waits for a job. --max limits the time it runs; the time it waits in the queue behind other jobs counts
     against --queue-max instead (default QUEUE_MAX), so a job stuck behind a long render is not given up on while
     it waits its turn (it used to be: the Mac stopped waiting, the job still ran later and nobody fetched it).
+    Time in the queue while a `pcjob pause` is on does not count either, up to PAUSED_MAX: no job may start then, so a
+    short check with a 20-minute limit gave up behind a pause that had nothing to do with it.
     It reads the job's own status first and when it ends; in between it looks through the shared snapshot."""
     ids_ok(a.id)
     queue_max = getattr(a, "queue_max", None) or QUEUE_MAX
@@ -1147,13 +1150,15 @@ def cmd_wait(a):
     deadline = started + queue_max
     last, ran = None, False
     st = patient(status, a.id)   # a job sent a moment ago may not be in the shared snapshot yet
-    view = None
+    view, snap = None, {}
+    looked, paused_until, left_out, said_pause = started, 0.0, 0.0, None
     while True:
         state = "running" if ran and st["state"] == "queued" else st["state"]   # status.json is replaced by delete
         label = state                                                         # and move; a look between sees 'ready'
         if state == "queued":
             if view is None:
-                view = wait_view(patient(snapshot, WAIT_EVERY["next"]), a.id)
+                snap = patient(snapshot, WAIT_EVERY["next"])
+                view = wait_view(snap, a.id)
             label = f"queued, {view[1]} job(s) ahead on the PC"
             hold = held_text(st) or held_text({"held": view[2]})
             if hold:
@@ -1164,6 +1169,19 @@ def cmd_wait(a):
                 deadline = time.time() + a.max   # the run limit starts when the job does
                 ran = True
             last = label
+        now = time.time()
+        if state == "queued":
+            # the part of the time since the last look that the pause seen then covered
+            more = min(max(0.0, min(now, paused_until) - looked), PAUSED_MAX - left_out)
+            left_out, deadline = left_out + more, deadline + more
+            paused_until = (snap.get("pause") or 0.0) if view and view[3] else 0.0
+            if paused_until and paused_until != said_pause and left_out < PAUSED_MAX:
+                print(f"{a.id}: the PC is paused until {datetime.fromtimestamp(paused_until):%H:%M}; "
+                      "this wait doesn't count", flush=True)
+                said_pause = paused_until
+        else:
+            paused_until = 0.0
+        looked = now
         if state not in WAITING:
             print(json.dumps(st, indent=1))
             if state != "done":
@@ -1171,6 +1189,8 @@ def cmd_wait(a):
             return st
         if time.time() > deadline:
             limit = f"{queue_max}s in the queue" if state == "queued" else f"{a.max}s of running"
+            if state == "queued" and left_out:
+                limit += f" (and {left_out / 60:.0f} min of a pause, not counted)"
             sys.exit(f"pcjob: gave up waiting after {limit}; job still {state} on the PC (pcjob status {a.id})")
         every = wait_every(state, *(view[1:] if view else (0, "", False)))
         time.sleep(every * random.uniform(0.85, 1.15))
