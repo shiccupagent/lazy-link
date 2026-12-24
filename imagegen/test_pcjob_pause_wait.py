@@ -89,6 +89,22 @@ class PausedWait(unittest.TestCase):
         self.assertTrue(19.9 <= mins <= 24, mins)
         self.assertNotIn("doesn't count", out)
 
+    FILM = "2026-12-24T12:00:00-06:00 a film render runs (f); j starts after it, or at 12:30 at the latest"
+
+    def test_a_wait_for_a_film_render_does_not_count(self):
+        mins, err, out = self.wait(starts=30, hold=self.FILM)
+        self.assertEqual(err, "")
+        self.assertEqual(out.count("waits for a film render; this wait doesn't count"), 1)
+
+    def test_a_film_hold_that_never_ends_stops_after_two_hours_more(self):
+        mins, err, _ = self.wait(starts=9999, hold=self.FILM)
+        self.assertTrue(139 <= mins <= 144, mins)
+
+    def test_start_now_or_never_does_not_wait_for_a_film_render(self):
+        mins, err, out = self.wait(starts=30, hold=self.FILM, queue_max=30)
+        self.assertIn("gave up waiting after 30s in the queue;", err)
+        self.assertNotIn("doesn't count", out)
+
     def test_start_now_or_never_still_gives_up_at_once(self):
         """A 30 s limit is how two tools say "else I run it elsewhere": they must not sit through the pause."""
         mins, err, out = self.wait(starts=36, pause=(0, 35), queue_max=30)

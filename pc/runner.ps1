@@ -442,11 +442,39 @@ function Get-GpuHold($dir) {
     return ('the graphics card has {0:N1} GB free ({1:N1} of {2:N1} GB in use by other programs); the job needs {3:N1} GB' -f
             $free, ($m.used - $slack), $m.total, $need)
 }
+# 2026-12-24: with a film render (Chrome drawing frames, or Blender) on the main lane and a lane job beside the tests, 26%
+# of the PC's process starts stood still for 5 s or more; 4% with the render alone, 0.4% with neither. So a lane job waits
+# for the render, FilmWaitMin at most. The main runner writes the name of its running job to main-job.
+$FilmWaitMin = 30
+$MainJobFile = Join-Path $Root 'main-job'
+function Test-FilmJob($dir) {
+    try { return [bool]([IO.File]::ReadAllText((Join-Path $dir 'work\job.ps1')) -match '(?im)^[^#\r\n]*(\brender\.mjs\b|&\s*"?\$env:BLENDER\b)') }
+    catch { return $false }
+}
+# The film render running now ("" = none). A name left by a runner that died is told by its status.json.
+function Get-FilmJob {
+    try {
+        $id = ([string](Get-Content $MainJobFile -TotalCount 1 -ErrorAction Stop)).Trim()
+        if (-not $id) { return '' }
+        $dir = Join-Path $Jobs $id
+        if ((Get-Content (Join-Path $dir 'status.json') -Raw -ErrorAction Stop | ConvertFrom-Json).state -ne 'running') { return '' }
+        if (Test-FilmJob $dir) { return $id }
+    } catch {}
+    return ''
+}
+function Get-FilmHold($next) {
+    $film = Get-FilmJob
+    if (-not $film) { return $null }
+    try { $until = (Get-Item (Join-Path $next.FullName 'ready') -ErrorAction Stop).LastWriteTime.AddMinutes($FilmWaitMin) } catch { return $null }
+    if ((Get-Date) -ge $until) { return $null }
+    return "a film render runs ($film); $($next.Name) starts after it, or at $($until.ToString('HH:mm')) at the latest"   # pcjob wait looks for the first words
+}
 # Why the queue must wait ($next: the oldest queued job folder, or $null), or $null. The card is looked at once a minute.
 function Get-Hold($next) {
     $p = Get-PausedUntil
     if ($p) { return "paused until $($p.ToString('yyyy-MM-dd HH:mm')) (pcjob pause; pcjob pause off lifts it)" }
-    if (-not $next -or $Lane) { return $null }   # lane jobs are short CPU and browser jobs: no memory check
+    if (-not $next) { return $null }
+    if ($Lane) { return Get-FilmHold $next }   # lane jobs are short CPU and browser jobs: no memory check
     if ($script:GpuFor -eq $next.Name -and (Get-Date) -lt $script:GpuNext) { return $script:GpuWhy }
     $script:GpuFor = $next.Name
     $script:GpuWhy = Get-GpuHold $next.FullName
@@ -513,6 +541,7 @@ function Invoke-Job($dir) {
              priority = $(if ($above) { 'above normal' } else { 'normal' }) }
     Set-Status $dir $st
     Write-Log "start $id (timeout ${timeout}s, priority $($st.priority))"
+    if (-not $Lane) { try { Set-Content $MainJobFile $id } catch { Write-Log "could not write main-job: $_" } }
     $work = Join-Path $dir 'work'; $out = Join-Path $dir 'out'
     New-Item -ItemType Directory -Force $work, $out | Out-Null
     $clock = [Diagnostics.Stopwatch]::StartNew()

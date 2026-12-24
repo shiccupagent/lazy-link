@@ -15,12 +15,13 @@ if ($e) { throw "runner.ps1 does not parse: $($e[0].Message)" }
 $text = Get-Content $Runner -Raw
 $Root = Join-Path $env:TEMP ("holdtest-" + [guid]::NewGuid().ToString('n').Substring(0, 8))
 New-Item -ItemType Directory -Force $Root | Out-Null
-$Suffix = ''; $Lane = ''; $script:Warm = $null
+$Suffix = ''; $Lane = ''; $script:Warm = $null; $Jobs = Join-Path $Root 'jobs'
+$FilmWaitMin = 30; $MainJobFile = Join-Path $Root 'main-job'   # as runner.ps1 has them (checked below)
 # the settings block between "# ---- holds ----" and the first hold function
 $a = $text.IndexOf('# ---- holds ----'); $b = $text.IndexOf('function Get-PausedUntil')
 if ($a -lt 0 -or $b -lt $a) { throw 'runner.ps1 has no holds block' }
 Invoke-Expression $text.Substring($a, $b - $a)
-foreach ($f in 'Get-PausedUntil', 'Get-GpuMemory', 'Get-JobVram', 'Clear-WarmMemory', 'Get-GpuHold', 'Get-Hold', 'Set-Hold') {
+foreach ($f in 'Get-PausedUntil', 'Get-GpuMemory', 'Get-JobVram', 'Clear-WarmMemory', 'Get-GpuHold', 'Test-FilmJob', 'Get-FilmJob', 'Get-FilmHold', 'Get-Hold', 'Set-Hold') {
     $fa = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $f }, $true)
     if (-not $fa) { throw "runner.ps1 has no function $f" }
     Invoke-Expression $fa.Extent.Text
@@ -100,6 +101,34 @@ try {
     Remove-Item $PauseFile
     Reset; $script:Mem = Card 24; $Lane = 'test'
     Check 'a lane runner does not look at the card' (($null -eq (Get-Hold $j)) -and $script:SmiCalls -eq 0)
+
+    # a film render on the main lane: a lane job waits for it, 30 min at most
+    Check 'the settings here are the runner''s' ($text.Contains("`$FilmWaitMin = $FilmWaitMin") -and $text.Contains("Join-Path `$Root 'main-job'"))
+    function Main($name, $ps1, $state) {
+        $d = (Job $name '{}').FullName; New-Item -ItemType Directory -Force "$d\work" | Out-Null
+        Set-Content "$d\work\job.ps1" $ps1; Set-Content "$d\status.json" ('{"state": "' + $state + '"}'); Set-Content $MainJobFile $name
+    }
+    $page = Job 'page' '{}'; Set-Content "$($page.FullName)\ready" ''
+    $draw = "'x'`n    & node render.mjs page out 90 30 1920 1080 index.html 2>&1"
+    Main 'film1' $draw 'running'
+    $why = Get-Hold $page
+    Check "a page job waits for a film render ($why)" ($why -like 'a film render runs (film1); page starts after it, or at *')
+    (Get-Item "$($page.FullName)\ready").LastWriteTime = (Get-Date).AddMinutes(-31)
+    Check 'after 30 minutes it starts beside the render' ($null -eq (Get-Hold $page))
+    (Get-Item "$($page.FullName)\ready").LastWriteTime = Get-Date
+    Main 'rooms' '& $env:BLENDER -b --factory-startup -P sets.py' 'running'
+    Check 'Blender counts' ((Get-Hold $page) -like 'a film render runs (rooms)*')
+    Main 'voice' '& python.exe -u film_pc.py   # after render.mjs' 'running'
+    Check 'a voice job does not' ($null -eq (Get-Hold $page))
+    Main 'film2' $draw 'done'
+    Check 'a render that ended does not' ($null -eq (Get-Hold $page))
+    Set-Content $MainJobFile 'gone'
+    Check 'a job folder that is gone does not' ($null -eq (Get-Hold $page))
+    Remove-Item $MainJobFile
+    Check 'no main-job file: it starts' ($null -eq (Get-Hold $page))
+    Main 'film3' $draw 'running'; $Lane = ''; Reset; $script:Mem = Card 2
+    Check 'a main job never waits for this' ($null -eq (Get-Hold $page))
+    $Lane = 'test'
     $Lane = ''
 
     # Set-Hold: the file says since when and why; the same reason is not rewritten; none removes it
