@@ -21,7 +21,7 @@ $Tar = "$env:WINDIR\System32\tar.exe"
 $a = $text.IndexOf('# ---- holds ----'); $b = $text.IndexOf('function Get-PausedUntil')
 if ($a -lt 0 -or $b -lt $a) { throw 'runner.ps1 has no holds block' }
 Invoke-Expression $text.Substring($a, $b - $a)
-foreach ($f in 'Get-PausedUntil', 'Get-GpuMemory', 'Get-JobVram', 'Clear-WarmMemory', 'Get-GpuHold', 'Get-JobFile', 'Get-JobText', 'Get-JobKind', 'Get-RunningJob', 'Set-Beside', 'Get-BesideHold', 'Get-Hold', 'Set-Hold') {
+foreach ($f in 'Get-PausedUntil', 'Get-GpuMemory', 'Get-JobVram', 'Clear-WarmMemory', 'Get-GpuHold', 'Get-JobFile', 'Get-JobText', 'Get-JobKind', 'Read-JobKind', 'Get-RunningJob', 'Set-Beside', 'Get-BesideHold', 'Get-Hold', 'Set-Hold') {
     $fa = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $f }, $true)
     if (-not $fa) { throw "runner.ps1 has no function $f" }
     Invoke-Expression $fa.Extent.Text
@@ -150,6 +150,8 @@ try {
     $why = Get-Hold $q
     Check "an encode waits for a page check, however long it queued ($why)" ($why -like 'a page check runs (shelf); phone2 starts after it, or at *')
     Check 'a voice job does not wait for a page check' ($null -eq (Get-Hold $q2))
+    Rename-Item "$($q.FullName)\in.tar" 'gone.tar'
+    Check 'the script of a held job is read once' ((Get-Hold $q) -like 'a page check runs (shelf)*')
     $HoldSeen['phone2'] = (Get-Date).AddMinutes(-31)
     Check 'after 30 minutes the encode starts' ($null -eq (Get-Hold $q))
     Remove-Item (Get-JobFile 'test')

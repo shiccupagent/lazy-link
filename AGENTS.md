@@ -45,7 +45,8 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   lane runner beside the GPU job instead of behind it, one at a time. `./mac/pcjob lane test` says if it is free (exit 0
   free, 1 busy, 2 down, 75 quiet hold): run the test on this computer when it is not. `run --lane` exits 75 when the
   lane is down. A lane job waits while a film render (`render.mjs`, Blender) or a video encode runs on the main lane, and a
-  main-lane encode waits for a page check, 30 min at most; `--queue-max` of 300 s or more leaves that wait out. `pcjob list` shows the main jobs plus a `test lane:` line; `list --lane test` shows that lane's jobs.
+  main-lane encode waits for a page check, 30 min at most; `--queue-max` of 300 s or more leaves that wait out. Send a video encode to the main
+  lane, not here: a film render can start beside one that already runs. `pcjob list` shows the main jobs plus a `test lane:` line; `list --lane test` shows that lane's jobs.
 - `./video/webvideo.py PAGE.html --out DIR [--query "a=1"] [--seconds 6] [--fps 30] [--size 1920x1080]`: animated web page to .mp4 + .png, rendered on the PC (docs/WEB-TO-VIDEO.md).
 - `./video/fluid.py SCENE.json --out DIR [--quality draft|normal|high] [--seconds S] [--layout] [--full] [--check]`: a liquid
   flooding a maze around a character, as a 1080x1920 clip (Windows PC): MLS-MPM fluid on the GPU (NVIDIA Warp), splashsurf

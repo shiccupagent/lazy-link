@@ -382,6 +382,7 @@ $Inv = [Globalization.CultureInfo]::InvariantCulture
 # HoldMaxMin at most. Each runner writes the name of its running job to <lane>-job; what a job is, its own job.ps1 says.
 $HoldMaxMin = 30
 $BesideFile = Join-Path $Root "runner$Suffix.beside"   # there while a lane job sent now would have to wait: `pcjob lane` says busy
+$KindSeen = @{}   # job -> its kind, once its script was read: the queue is looked at every 2 s, and tar is a program start
 $HoldSeen = @{}   # main lane: job -> when it was first held (it may have queued for hours before it was its turn)
 $FilmRe = '(?im)^[^#\r\n]*(\brender\.mjs\b|&\s*"?\$env:BLENDER\b)'
 $EncodeRe = '(?im)^[^#\r\n]*\b(libx26[45]|libvpx(-vp9)?|libaom-av1|libsvtav1)\b'
@@ -462,6 +463,11 @@ function Get-JobText($dir) {
 }
 # What the job is, when it matters here: 'film render', 'video encode', 'page check', '' (none of these) or '?' (no script to read yet).
 function Get-JobKind($dir) {
+    $n = Split-Path $dir -Leaf
+    if (-not $KindSeen.ContainsKey($n)) { $k = Read-JobKind $dir; if ($k -eq '?') { return $k }; $KindSeen[$n] = $k }
+    return $KindSeen[$n]
+}
+function Read-JobKind($dir) {
     try { $t = Get-JobText $dir } catch { return '?' }
     if (-not $t.Trim()) { return '?' }
     if ($t -match $FilmRe) { return 'film render' }
