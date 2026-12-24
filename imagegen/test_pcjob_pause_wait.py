@@ -94,7 +94,7 @@ class PausedWait(unittest.TestCase):
     def test_a_wait_for_a_film_render_does_not_count(self):
         mins, err, out = self.wait(starts=30, hold=self.FILM)
         self.assertEqual(err, "")
-        self.assertEqual(out.count("waits for a film render; this wait doesn't count"), 1)
+        self.assertEqual(out.count("lets another job end first; this wait doesn't count"), 1)
 
     def test_a_film_hold_that_never_ends_stops_after_two_hours_more(self):
         mins, err, _ = self.wait(starts=9999, hold=self.FILM)
