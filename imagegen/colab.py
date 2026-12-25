@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 PREFIX = "lazylink-"           # our sessions' names; `imagegen.py colab stop` stops only these
 GPUS = {"L4": "L4", "T4": "T4", "A100": "A100", "H100": "H100", "G4": "RTX PRO 6000"}   # what nvidia-smi calls each one
 ROOT = "/content/lazy"
+LONGEST_S = 11 * 3600          # Google ends a session at about 12 hours; end ours first, with the results home
 PART = 16 * 2**20              # one upload request; Colab takes each file as one JSON message
 MAX_UNITS = 10
 SETUP_S, ASK_S = 1500, 900     # the default session limit: set-up, plus this per ask
@@ -326,7 +327,7 @@ def make(key, r, models, asks, pics, out, gpu=None, limit_s=None, max_units=MAX_
         if x not in todo:
             print(f"have  {x['name']} (made before from the same picture and settings)")
     if todo:
-        rent(key, r, todo, keys, where, out, book, book_file, gpu, limit_s or SETUP_S + ASK_S * len(todo), max_units)
+        rent(key, r, todo, keys, where, out, book, book_file, gpu, limit_s or min(SETUP_S + ASK_S * len(todo), LONGEST_S), max_units)
     rows = [book["asks"][x["name"]]["row"] for x in asks if have(x["name"])]
     last = book["sessions"][-1] if book["sessions"] else {}
     timings = {"comfy_boot_s": last.get("comfy_boot_s"), "comfy": f"Colab {last.get('card', '')}".strip(), "runs": rows}
