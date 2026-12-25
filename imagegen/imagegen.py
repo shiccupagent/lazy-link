@@ -8,7 +8,10 @@ headless) and bring the files back to the Mac. Models, licences and settings: mo
   imagegen.py run ASKS.json --out DIR [--models zimage,klein,krea2] [--timeout S]
   imagegen.py one "prompt" --out DIR [--model krea2] [--size 1024x1024] [--seed N] [--name N]
   imagegen.py fetch [--models krea2] [--recipes audio,mesh]   download missing model files (official repos, sha256-checked)
-  imagegen.py make RECIPE ASKS.json --out DIR   sound (sfx, audio), 3D (mesh), normal maps (normals, normals_scene) or video from a recipe
+  imagegen.py make RECIPE ASKS.json --out DIR   sound (sfx, audio), 3D (mesh_trellis), normal maps (normals, normals_scene) or video from a recipe
+  imagegen.py make mesh_trellis ASKS.json --out DIR --on colab [--gpu L4] [--max-units 10] [--timeout S]
+                                             the same on a rented Google Colab machine when the PC is busy (colab.py)
+  imagegen.py colab usage | stop             Colab units left and machines running; stop the ones we started
   imagegen.py facet GLB... --out DIR [--colors K] [--cells N]   low-poly faceted copies (flat normals + face colours)
   imagegen.py tile PICTURE... --out DIR      seamless copy of each surface picture, on this computer, no AI (tiles.py)
   imagegen.py pbr PICTURE... --out DIR [--material NAME] [--rough R] [--rough-var V] [--detail D] [--metal 0|1|edges] [--tile]
@@ -307,7 +310,8 @@ def ask_errors(key, r, asks):
     return errs
 
 
-def make(key, asks, out, timeout):
+def make(key, asks, out, timeout, on="pc", gpu=None, max_units=None):
+    """on="colab": the same recipe on a rented Google Colab machine (colab.py); every check before and after is the same."""
     r = MODELS["recipes"][key]
     blocked = [f"{f}: {MODELS['files'][f]['blocked']}" for f in r["files"] if MODELS["files"][f].get("blocked")]
     if blocked:   # a licence stop (models.json files.<name>.blocked): never a silent fallback to another model
@@ -324,7 +328,8 @@ def make(key, asks, out, timeout):
             import facet_glb
         except ImportError as e:
             sys.exit(f"imagegen make: nothing sent, facet needs numpy and Pillow on this computer (pip3 install numpy pillow): {e}")
-    timeout = job_timeout(timeout, len(asks), r.get("ask_s", 0), "asks")
+    if on == "pc":
+        timeout = job_timeout(timeout, len(asks), r.get("ask_s", 0), "asks")
     for x in asks:   # video: "seconds" -> the frame count the model takes (4n + 1)
         p = x.get("params", {})
         if "fps" in r and "seconds" in p:
@@ -336,6 +341,22 @@ def make(key, asks, out, timeout):
         if not src.is_file(): sys.exit(f"imagegen make: nothing sent, {x.get('name', i)}'s picture is missing: {src}")
         if rel.is_absolute() or ".." in rel.parts: x["image"] = f"{i:03d}-{src.name}"
         pics.append((src, f"inputs/{x['image']}"))
+    if on == "colab":
+        import colab
+        colab.make(key, r, MODELS, asks, pics, out, gpu, timeout, colab.MAX_UNITS if max_units is None else max_units)
+    else:
+        make_on_pc(key, r, asks, pics, out, timeout)
+    t = json.loads((out / "timings.json").read_text(encoding="utf-8-sig"))
+    print(f"ComfyUI start {t['comfy_boot_s']} s ({t.get('comfy', 'own')})")
+    for row in t["runs"]:
+        print(f"{key:6} {row['ask']:24} {row['seconds']:7.1f} s  {row['files']} file(s){'  (first: loads the model)' if row['cold'] else ''}")
+    failed = facet_outputs(key, facets, out)
+    print(f"results in {out}")
+    if failed:
+        sys.exit("imagegen make: the job's models came back, but these faceted copies were not made:\n  " + "\n  ".join(failed))
+
+
+def make_on_pc(key, r, asks, pics, out, timeout):
     with tempfile.TemporaryDirectory() as td:
         a = Path(td) / "asks.json"
         json.dump(asks, open(a, "w"), indent=1)
@@ -345,14 +366,6 @@ def make(key, asks, out, timeout):
             files.append(HERE / "pc" / "fit_music.py")
         files += pics
         send(files, RUN_PS1, {"recipe": key}, f"imagegen-{key}", out, timeout, sh=RUN_SH, warm=True, priority=r.get("priority"))
-    t = json.loads((out / "timings.json").read_text(encoding="utf-8-sig"))
-    print(f"ComfyUI start {t['comfy_boot_s']} s ({t.get('comfy', 'own')})")
-    for row in t["runs"]:
-        print(f"{key:6} {row['ask']:24} {row['seconds']:7.1f} s  {row['files']} file(s){'  (first: loads the model)' if row['cold'] else ''}")
-    failed = facet_outputs(key, facets, out)
-    print(f"results in {out}")
-    if failed:
-        sys.exit("imagegen make: the job's models came back, but these faceted copies were not made:\n  " + "\n  ".join(failed))
 
 
 def facet_outputs(key, facets, out):
@@ -389,6 +402,11 @@ def main():
     sub.add_parser("setup"); sub.add_parser("sizes")
     mk = sub.add_parser("make"); mk.add_argument("recipe", choices=[k for k in MODELS["recipes"] if not k.startswith("_")])
     mk.add_argument("asks"); mk.add_argument("--out", required=True); mk.add_argument("--timeout", type=int, help="seconds; default grows with the batch (at least 3600)")
+    mk.add_argument("--on", choices=["pc", "colab"], default="pc", help="colab: a rented Google Colab machine instead of your PC (colab.py)")
+    mk.add_argument("--gpu", help="with --on colab: L4 (default), T4, A100, H100 or G4")
+    mk.add_argument("--max-units", type=float, help="with --on colab: stop at this many compute units (default 10)")
+    co = sub.add_parser("colab", help="usage: units left and machines running; stop: stop the ones make --on colab started")
+    co.add_argument("what", choices=["usage", "stop"])
     cv = sub.add_parser("convert"); cv.add_argument("templates", nargs="+")
     pv = sub.add_parser("preview"); pv.add_argument("dir")
     bp = sub.add_parser("bump", help="bump maps (normal, height, AO) for surface pictures or objects; needs numpy, scipy, Pillow here")
@@ -426,7 +444,12 @@ def main():
         w, h = (int(x) for x in a.size.lower().split("x"))
         run([{"name": a.name, "prompt": a.prompt, "w": w, "h": h, "seed": a.seed, "cutout": a.cutout}], model_keys(a.model), a.out, a.timeout)
     elif a.cmd == "make":
-        make(a.recipe, Path(a.asks).resolve(), a.out, a.timeout)
+        if a.on == "pc" and (a.gpu or a.max_units is not None):
+            sys.exit("imagegen make: --gpu and --max-units go with --on colab")
+        make(a.recipe, Path(a.asks).resolve(), a.out, a.timeout, a.on, a.gpu, a.max_units)
+    elif a.cmd == "colab":
+        import colab
+        colab.command(a.what)
     elif a.cmd == "tile":
         try:
             import tiles
