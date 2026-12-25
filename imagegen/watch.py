@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""watch.py - list new open image models worth a test.
+"""watch.py - list new open image models worth a test. PICTURES ONLY: tools/model_watch.py looks at every kind (3D, video,
+music, voice, sound effects, cutouts, depth) and is the one to run each week.
 
   watch.py            new candidates since the last check: Comfy-Org repacks (ComfyUI runs these natively)
                       + trending text-to-image models on Hugging Face, with licence and ComfyUI support

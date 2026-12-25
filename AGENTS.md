@@ -38,7 +38,7 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   `--music a,b`: stereo tracks at -16 LUFS; copies are held to -1.5 dBTP true peak). Needs numpy and ffmpeg.
 - `python3 imagegen/pick_sounds.py TAKES_DIR --ref FILE... --dest DIR [--keep 3] [--often a,b] [--tonal a,b] [--tone-floor 2000 | --no-tone-match]`: finishes, tone-matches and scores takes against reference sounds; keeps the best per sound (the tone match never muffles a take below --tone-floor Hz). A take that rings (the same ring checks as audio_check) is never kept unless its references ring or `--tonal` names it; picks.md shows the kept takes' level spread. Needs numpy, scipy and ffmpeg.
 - `python3 imagegen/sheet.py OUT.png ASKS.json COL=DIR[:label] ...` or `sheet.py grid OUT.png ASKS.json DIR MODEL`: side-by-side comparison sheet (Pillow).
-- `python3 imagegen/watch.py [--mark]`: new open image models on Hugging Face (public API, no key).
+- `python3 imagegen/watch.py [--mark]`: new open image models on Hugging Face (public API, no key). Pictures only; every kind: `tools/model_watch.py`.
 - `./local/local.py ask ASKS.jsonl --out DIR` / `ask-one "..."` / `transcribe FILE... --out DIR`.
 - `./mac/pcjob run DIR --fetch OUT`: any folder with a job.ps1 (PowerShell; write results to $env:RENDER_OUT).
   `--lane test` (Windows PC): a short CPU/browser job (page tests, shelf checks), at most 15 min, run by the PC's test
@@ -77,7 +77,8 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   `--gpu` for more than a few minutes of audio). Windows PC only. config.json `"voice_store"` puts the venvs and weights on
   a roomy drive (never C:). The same seed gives the same take. Each engine's test results: its `"tested"` entry in
   engines.json (2026-12-10: Fun-CosyVoice3 cloned a narrator clip best, blind and by Whisper, at 3.7 GB).
-- `python3 tools/model_watch.py --out DIR`: the week's trending new open models on Hugging Face per category (pictures, cutouts, audio, voice, 3D, video, depth) that
+- `python3 tools/model_watch.py --out DIR`: the week's trending new open models on Hugging Face per category (pictures, cutouts, audio, voice, 3D, video, depth), plus
+  whatever ComfyUI added lately (Comfy-Org repacks, any kind), that
   are not ours, not copies, and not barred from commercial use; settings and ruled-out licences in tools/model_watch.json. Candidates for a side-by-side test, not picks.
   Voice recordings are personal: never commit, upload or paste them; they stay in voice/recordings and voice/refs.
 - `./examples/try.py [spin|pictures|sounds|room|3d|all]`: end-to-end examples, each ending in a file to open (out/try/).
