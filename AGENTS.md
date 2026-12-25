@@ -20,7 +20,7 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   params are refused too (give each take its own `seed`). The default `--timeout` grows with the batch (models.json `ask_s`).
   mesh params: `faces` (triangles after decimation; 4000-5000 for phone props, the normal map keeps the detail),
   `texture` (map size in px, 256-4096; a number, never true/false), `seed`. `make` refuses asks that don't fit (models.json "limits").
-- `./imagegen/imagegen.py make mesh_trellis ASKS.json --out DIR --on colab [--gpu L4] [--max-units 10] [--timeout S] [--wait-min 30]`: the same recipe on
+- `./imagegen/imagegen.py make video ASKS.json --out DIR --on colab [--gpu T4] [--max-units 10] [--timeout S] [--wait-min 30]`: the same clips on
   a rented Google Colab machine when the PC is busy (imagegen/colab.py): same graph, model files (sha256), asks, output names and checks;
   the PC stays the default. One machine for the whole batch, so send everything in one ASKS.json. Needs Google's tool (`uv tool install google-colab-cli`), and
   the user signs in once by running `colab usage`; it uses the compute units of a plan they already have. Never run `colab pay`.

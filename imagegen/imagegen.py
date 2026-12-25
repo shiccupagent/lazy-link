@@ -9,7 +9,7 @@ headless) and bring the files back to the Mac. Models, licences and settings: mo
   imagegen.py one "prompt" --out DIR [--model krea2] [--size 1024x1024] [--seed N] [--name N]
   imagegen.py fetch [--models krea2] [--recipes audio,mesh]   download missing model files (official repos, sha256-checked)
   imagegen.py make RECIPE ASKS.json --out DIR   sound (sfx, audio), 3D (mesh_trellis), normal maps (normals, normals_scene) or video from a recipe
-  imagegen.py make mesh_trellis ASKS.json --out DIR --on colab [--gpu L4] [--max-units 10] [--timeout S] [--wait-min 30]
+  imagegen.py make video ASKS.json --out DIR --on colab [--gpu T4] [--max-units 10] [--timeout S] [--wait-min 30]
                                              the same on a rented Google Colab machine when the PC is busy (colab.py)
   imagegen.py colab usage | stop             Colab units left and machines running; stop the ones we started
   imagegen.py facet GLB... --out DIR [--colors K] [--cells N]   low-poly faceted copies (flat normals + face colours)
@@ -404,7 +404,7 @@ def main():
     mk = sub.add_parser("make"); mk.add_argument("recipe", choices=[k for k in MODELS["recipes"] if not k.startswith("_")])
     mk.add_argument("asks"); mk.add_argument("--out", required=True); mk.add_argument("--timeout", type=int, help="seconds; default grows with the batch (at least 3600)")
     mk.add_argument("--on", choices=["pc", "colab"], default="pc", help="colab: a rented Google Colab machine instead of your PC (colab.py)")
-    mk.add_argument("--gpu", help="with --on colab: L4 (default), T4, A100, H100 or G4")
+    mk.add_argument("--gpu", help="with --on colab: T4, L4, A100, H100 or G4 (default: the recipe's own, models.json)")
     mk.add_argument("--max-units", type=float, help="with --on colab: stop at this many compute units (default 10)")
     mk.add_argument("--wait-min", type=float, help="with --on colab: how long to keep asking when Google has no such card free (default 30; it costs nothing)")
     co = sub.add_parser("colab", help="usage: units left and machines running; stop: stop the ones make --on colab started")

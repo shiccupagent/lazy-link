@@ -49,6 +49,8 @@ elif cmd == "stop":
         except OSError: pass
 else:
     if arg("-s") not in ses.values(): print("[colab] Session not found."); sys.exit(1)
+    if cfg.get("deaf", 0) >= len([1 for s in (D / "calls.txt").read_text().splitlines() if s.startswith("new")]):
+        print("[colab] no kernel", file=sys.stderr); sys.exit(1)
     if cmd == "exec":
         code = sys.stdin.read().replace("/content/", str(D / "vm/content") + "/")
         code = code.replace("start_new_session=True)", "start_new_session=True); open(" + repr(str(D / "pids")) + " + '/' + str(_lazy.pid), 'w')")
@@ -258,6 +260,16 @@ class Fake(unittest.TestCase):
         end, text = self.make("vase", wait_min=0)
         self.assertIn("no T4 free at Google", text)
         self.assertEqual((len(self.calls("new")), self.running()), (4, {}))
+
+    def test_a_machine_that_does_not_answer_is_swapped(self):
+        self.set(deaf=2)
+        end, text = self.make("lamp")
+        self.assertIsNone(end, text)
+        self.assertEqual((len(self.calls("new")), self.running(), text.count("Taking another one")), (3, {}, 2))
+        self.set(deaf=99)
+        end, text = self.make("vase")
+        self.assertIn("does not answer", text)
+        self.assertEqual((len(self.calls("new")), self.running()), (6, {}))
 
     def test_new_fails_but_google_started_one(self):
         self.set(new="said_no_but_did")

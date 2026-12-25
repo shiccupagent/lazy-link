@@ -30,6 +30,7 @@ LOOK_S = 45                    # one look waits this long on the machine for new
 LOST_S = 600                   # no answer for this long = give up (a lost line, not a lost machine)
 UNITS_EVERY_S = 120
 CARD_WAIT_S, CARD_RETRY_S = 1800, 180   # no card free: ask again this often, for this long. It costs nothing
+MACHINES = 3                   # this many in a row that do not answer = give up
 DRIVER_MARGIN_S = 300          # the machine's own limit comes this much after ours
 MARK = "LAZY "
 
@@ -40,6 +41,10 @@ class Colab(Exception):
 
 class Busy(Colab):
     """Google has none of these cards free right now (2026-12-25, a Friday 07:24: HTTP 503 for an L4)."""
+
+
+class Deaf(Colab):
+    """A new machine that never answers its first command (2026-12-25: 1 of the first 2 T4s). Another one usually does."""
 
 
 class Stopped(SystemExit):
@@ -124,13 +129,14 @@ class Machine:
 
     def __init__(self, gpu, min_vram_gb=0, wait_s=0):
         self.gpu, self.min_vram_gb, self.wait_s = gpu, min_vram_gb, wait_s
-        self.name, self.endpoint = PREFIX + time.strftime("%m%d-%H%M%S"), None
+        self.name, self.endpoint = None, None
         self.began = None      # set just before Google is asked for a machine
         self.maybe = False     # True from then on, until Google's own list says that none of ours is running
         self.card = gpu
+        self.tries = 0
 
     def __enter__(self):
-        give_up = time.time() + self.wait_s
+        give_up, deaf = time.time() + self.wait_s, 0
         while True:
             try:
                 return self.rent()
@@ -139,9 +145,16 @@ class Machine:
                     raise Colab(f"no {self.gpu} free at Google, asked for {self.wait_s / 60:.0f} min. Nothing was used. Try later, or another --gpu ({e})")
                 print(f"colab: {time.strftime('%H:%M')} no {self.gpu} free at Google, asking again in {CARD_RETRY_S / 60:.0f} min", flush=True)
                 time.sleep(CARD_RETRY_S)   # a signal ends this at once
+            except Deaf as e:   # rent() has stopped it
+                deaf += 1
+                if self.maybe or deaf == MACHINES:
+                    raise
+                print(f"colab: {e}. Taking another one", flush=True)
 
     def rent(self):
         late = []
+        self.name, self.endpoint = f"{PREFIX}{time.strftime('%m%d-%H%M%S')}-{self.tries}", None
+        self.tries += 1
         before = {e for _, e, _ in sessions()}
         self.began, self.maybe = time.time(), True
         try:
@@ -199,7 +212,7 @@ class Machine:
 
     def python(self, code, silent_s=120):
         """Run code in the machine's notebook kernel; returns what it printed after MARK, as data."""
-        p = call(["exec", "-s", self.name, "--timeout", str(silent_s)], silent_s + 180, stdin=code)
+        p = call(["exec", "-s", self.name, "--timeout", str(silent_s)], silent_s + 60, stdin=code)
         hits = [s for s in p.stdout.splitlines() if s.startswith(MARK)]   # the tool may show a growing output twice
         for s in reversed(hits):
             with contextlib.suppress(ValueError):
@@ -208,14 +221,23 @@ class Machine:
 
     def check_card(self):
         """Google may hand out another card than the one asked for: slower, or dearer."""
-        info = self.python("import json, os, subprocess\n"
-                          "try:\n"
-                          "    r = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total,driver_version', '--format=csv,noheader,nounits'],\n"
-                          "                       capture_output=True, text=True, timeout=60)\n"
-                          "    out = r.stdout.strip()\n"
-                          "except Exception as e:\n"
-                          "    out = ''\n"
-                          f"print({MARK!r} + json.dumps({{'smi': out, 'ram': os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 1e9}}))\n")
+        code = ("import json, os, subprocess\n"
+                "try:\n"
+                "    r = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total,driver_version', '--format=csv,noheader,nounits'],\n"
+                "                       capture_output=True, text=True, timeout=60)\n"
+                "    out = r.stdout.strip()\n"
+                "except Exception as e:\n"
+                "    out = ''\n"
+                f"print({MARK!r} + json.dumps({{'smi': out, 'ram': os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 1e9}}))\n")
+        for wait in (0, 15):
+            time.sleep(wait)
+            try:
+                info = self.python(code, 60)
+                break
+            except Colab as e:
+                why = str(e)
+        else:
+            raise Deaf(f"the new machine does not answer ({why})")
         got = info["smi"]
         if not got:
             raise Colab(f"asked for a {self.gpu}, got a machine with no graphics card")
