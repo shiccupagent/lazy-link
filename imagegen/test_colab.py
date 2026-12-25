@@ -26,14 +26,14 @@ if cmd == "usage":
     print(f"Current balance: {left:.2f} compute units\nUsage rate: {cfg.get('rate', 2) if ses else 0:.2f}/hr\nActive assignments: {len(ses)}")
 elif cmd == "sessions":
     if not ses: print("[colab] No active sessions found on server.")
-    for e, n in ses.items(): print(f"[{n}] {e} | Hardware: L4 | Shape: STANDARD | Variant: GPU")
+    for e, n in ses.items(): print(f"[{n}] {e} | Hardware: T4 | Shape: STANDARD | Variant: GPU")
 elif cmd == "new":
     if cfg.get("new") == "refused":
-        print("[colab] Backend rejected accelerator 'L4'. You may not have quota.", file=sys.stderr); sys.exit(1)
+        print("[colab] Backend rejected accelerator 'T4'. You may not have quota.", file=sys.stderr); sys.exit(1)
     if cfg.get("busy", 0) > len([1 for s in (D / "calls.txt").read_text().splitlines() if s.startswith("new")]) - 1:
-        print("[colab] Backend returned HTTP 503 while allocating L4. If this is a newly entitled account", file=sys.stderr); sys.exit(1)
+        print("[colab] Backend returned HTTP 503 while allocating T4. If this is a newly entitled account", file=sys.stderr); sys.exit(1)
     shutil.rmtree(D / "vm/content", ignore_errors=True); (D / "vm/content").mkdir(parents=True)   # each machine starts empty
-    ses["gpu-l4-" + str(len(ses))] = "?" if cfg.get("new") == "lost" else arg("-s"); save()
+    ses["gpu-t4-" + str(len(ses))] = "?" if cfg.get("new") == "lost" else arg("-s"); save()
     if cfg.get("new") == "lost": sys.exit(1)
     if cfg.get("new") == "said_no_but_did": print("[colab] timed out", file=sys.stderr); sys.exit(1)
     time.sleep(cfg.get("new_s", 0)); print("[colab] Session READY.")
@@ -59,7 +59,7 @@ else:
     if cmd == "download":
         d = local(a[3]).read_bytes()
         bad = D / "bad_downloads"; left = int(bad.read_text()) if bad.exists() else 0
-        if left and a[3].endswith(".glb"): bad.write_text(str(left - 1)); d = d[:-1] + b"?"
+        if left and a[3].endswith(".mp4"): bad.write_text(str(left - 1)); d = d[:-1] + b"?"
         pathlib.Path(a[4]).write_bytes(d)
 '''
 
@@ -75,7 +75,12 @@ for x in asks:
     pic = (Path("inputs") / x["image"]).read_bytes()
     if x["name"] == "boom": sys.exit("batch: ComfyUI error")
     time.sleep(SLEEP)
-    (out / f"{x['name']}__{key}.glb").write_bytes(b"glTF" + pic + bytes(range(256)))
+    (out / f"{x['name']}__{key}.mp4").write_bytes(b"clip" + pic + bytes(range(256)))
+    if x.get("cutout"):   # as finish_video() leaves them
+        (out / f"{x['name']}__{key}-cutout.webm").write_bytes(b"webm" + pic)
+        (out / f"{x['name']}__{key}-cutout").mkdir()
+        for i in range(3):
+            (out / f"{x['name']}__{key}-cutout" / f"{i:03d}.png").write_bytes(b"png" + bytes([i]))
     print(json.dumps({"model": key, "ask": x["name"], "seconds": 1.0, "cold": False, "files": 1, "vram_mb": 1}), flush=True)
 '''
 
@@ -87,7 +92,7 @@ class Fake(unittest.TestCase):
         for x in ("bin", "pids", "vm/content"):
             (d / x).mkdir(parents=True)
         self.exe(d / "bin" / "colab", FAKE.replace("PYTHON", sys.executable))
-        self.smi("Tesla L4, 23034, 580.1")
+        self.smi("Tesla T4, 15360, 580.1")
         here = self.tmp / "imagegen"   # the tool's own folder, with the three slow scripts replaced
         shutil.copytree(imagegen.HERE, here, ignore=shutil.ignore_patterns("__pycache__", "test_*"))
         venv = imagegen.MODELS["comfy"]["venv"]
@@ -95,7 +100,7 @@ class Fake(unittest.TestCase):
             f'set -eu\nmkdir -p "$RENDER_ROOT/{venv}/bin"\ncat > "$RENDER_ROOT/{venv}/bin/python" <<X\n#!/bin/sh\n'
             f'[ "\\$1" = -c ] && {{ echo 3.12 torch; exit 0; }}\nexec {sys.executable} "\\$@"\nX\n'
             f'chmod +x "$RENDER_ROOT/{venv}/bin/python"\necho setup ran\n')
-        (here / "linux" / "fetch.sh").write_text("set -eu\ngrep -q trellis want.json\necho fetch ran\n")
+        (here / "linux" / "fetch.sh").write_text('set -eu\ngrep -q wan2.2 want.json\ncat want.json > "$RENDER_ROOT/fetched.json"\necho fetch ran\n')
         self.here = here
         self.batch(0)
         self.set(units=50, t0=time.time())
@@ -139,28 +144,28 @@ class Fake(unittest.TestCase):
         f = self.fake / "calls.txt"
         return [s for s in (f.read_text().splitlines() if f.exists() else []) if s.startswith(what)]
 
-    def make(self, *names, **k):
-        """-> (what it ended with or None, everything it printed)"""
+    def make(self, *names, more={}, **k):
+        """more: other keys of every ask -> (what it ended with or None, everything it printed)"""
         asks = self.tmp / "asks.json"
-        asks.write_text(json.dumps([{"name": n, "image": f"in/{n}.png", "params": {"faces": 2000, "seed": i}} for i, n in enumerate(names)]))
+        asks.write_text(json.dumps([{"name": n, "image": f"in/{n}.png", **more, "params": {"prompt": "it turns", "seconds": 2, "seed": i}} for i, n in enumerate(names)]))
         text, end = io.StringIO(), None
         with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text):
             try:
-                imagegen.make("mesh_trellis", asks, self.out, k.pop("timeout", None), on="colab", **k)
+                imagegen.make("video", asks, self.out, k.pop("timeout", None), on="colab", **k)
             except SystemExit as e:
                 end = str(e)
         return end, text.getvalue()
 
     def names(self):
-        return sorted(p.name for p in self.out.glob("*.glb*"))
+        return sorted(p.name for p in self.out.glob("*.mp4*"))
 
     # ------------------------------------------------------------ goes well
 
     def test_a_batch(self):
         end, text = self.make("lamp", "vase")
         self.assertIsNone(end, text)
-        self.assertEqual(self.names(), ["lamp__mesh_trellis.glb", "vase__mesh_trellis.glb"])
-        self.assertIn(b"lamp", (self.out / "lamp__mesh_trellis.glb").read_bytes())
+        self.assertEqual(self.names(), ["lamp__video.mp4", "vase__video.mp4"])
+        self.assertIn(b"lamp", (self.out / "lamp__video.mp4").read_bytes())
         self.assertEqual(self.running(), {})
         t = json.loads((self.out / "timings.json").read_text())
         self.assertEqual([r["ask"] for r in t["runs"]], ["lamp", "vase"])
@@ -175,13 +180,30 @@ class Fake(unittest.TestCase):
         # another picture under the same name is made again
         (self.tmp / "in" / "lamp.png").write_bytes(b"another")
         self.assertIsNone(self.make("lamp", "vase")[0])
-        self.assertIn(b"another", (self.out / "lamp__mesh_trellis.glb").read_bytes())
+        self.assertIn(b"another", (self.out / "lamp__video.mp4").read_bytes())
+
+    def test_a_clip_with_cutout_and_frames(self):
+        more = {"cutout": True, "frames": True, "loop": 0.5}
+        end, text = self.make("lamp", more=more)
+        self.assertIsNone(end, text)
+        self.assertEqual(sorted(p.relative_to(self.out).as_posix() for p in self.out.rglob("lamp*")),
+                         ["lamp__video-cutout", "lamp__video-cutout.webm", "lamp__video.mp4"])
+        self.assertEqual([p.read_bytes() for p in sorted((self.out / "lamp__video-cutout").iterdir())], [b"png\0", b"png\1", b"png\2"])
+        fetched = json.loads((self.fake / "vm/content/lazy/work/fetched.json").read_text())
+        self.assertIn(imagegen.MODELS["cutout"]["model"], fetched)   # a new machine has no cutout model
+        sent = json.loads((self.fake / "vm/content/lazy/job/batch/asks.json").read_text())[0]
+        self.assertEqual((sent["params"]["length"], sent["loop"]), (49, 0.5))
+        self.assertIsNone(self.make("lamp", more=more)[0])
+        self.assertEqual(len(self.calls("new")), 1)
+        (self.out / "lamp__video-cutout" / "001.png").unlink()   # a lost frame: made again
+        self.assertIsNone(self.make("lamp", more=more)[0])
+        self.assertEqual((len(self.calls("new")), len(list((self.out / "lamp__video-cutout").iterdir()))), (2, 3))
 
     def test_a_damaged_download_is_fetched_again(self):
         (self.fake / "bad_downloads").write_text("2")
         end, text = self.make("lamp")
         self.assertIsNone(end, text)
-        self.assertEqual(self.names(), ["lamp__mesh_trellis.glb"])
+        self.assertEqual(self.names(), ["lamp__video.mp4"])
 
     # ------------------------------------------------------------ goes wrong: stopped, and what is done is kept
 
@@ -197,7 +219,7 @@ class Fake(unittest.TestCase):
         self.assertIn("1 of 3 came back", end)
         self.assertIn("Not made: boom, vase", end)
         self.assertIn("ComfyUI error", text)
-        self.assertEqual((self.names(), self.running()), (["lamp__mesh_trellis.glb"], {}))
+        self.assertEqual((self.names(), self.running()), (["lamp__video.mp4"], {}))
         self.assertIsNone(self.make("lamp", "vase")[0])   # lamp has the same seed as before, so only vase goes up
         sent = json.loads((self.fake / "vm/content/lazy/job/batch/asks.json").read_text())
         self.assertEqual([x["name"] for x in sent], ["vase"])
@@ -214,7 +236,7 @@ class Fake(unittest.TestCase):
                 self.assertEqual(self.running(), {})
 
     def test_the_wrong_card(self):
-        for smi, why in (("Tesla T4, 15360, 580.1", "asked for a L4, got a Tesla T4"), ("", "no graphics card")):
+        for smi, why in (("Tesla L4, 23034, 580.1", "asked for a T4, got a Tesla L4"), ("", "no graphics card")):
             self.smi(smi)
             end, text = self.make("lamp")
             self.assertIn(why, text)
@@ -234,7 +256,7 @@ class Fake(unittest.TestCase):
         self.assertEqual((len(self.calls("new")), self.running()), (3, {}))
         self.set(busy=99)
         end, text = self.make("vase", wait_min=0)
-        self.assertIn("no L4 free at Google", text)
+        self.assertIn("no T4 free at Google", text)
         self.assertEqual((len(self.calls("new")), self.running()), (4, {}))
 
     def test_new_fails_but_google_started_one(self):
@@ -246,7 +268,7 @@ class Fake(unittest.TestCase):
         self.set(new="lost")
         _, text = self.make("lamp")
         self.assertIn("CHECK THIS", text)
-        self.assertEqual(self.running(), {"gpu-l4-0": "?"})
+        self.assertEqual(self.running(), {"gpu-t4-0": "?"})
 
     def test_google_takes_it_back(self):
         self.batch(60)
@@ -285,7 +307,7 @@ class Fake(unittest.TestCase):
         self.assertNotIn("accounts.example", end + text)
 
     def test_one_at_a_time(self):
-        (self.fake / "sessions.json").write_text('{"gpu-l4-7": "lazylink-old"}')
+        (self.fake / "sessions.json").write_text('{"gpu-t4-7": "lazylink-old"}')
         end, _ = self.make("lamp")
         self.assertIn("already running", end)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -303,7 +325,7 @@ class Fake(unittest.TestCase):
     def test_only_recipes_cleared_for_it(self):
         asks = self.tmp / "asks.json"
         asks.write_text('[{"name": "a", "image": "in/lamp.png"}]')
-        for key, why in (("normals", "not set up for Colab"), ("mesh", "refused, nothing sent")):
+        for key, why in (("normals", "not set up for Colab"), ("mesh_trellis", "not set up for Colab"), ("mesh", "refused, nothing sent")):
             with self.assertRaises(SystemExit) as e:
                 imagegen.make(key, asks, self.out, None, on="colab")
             self.assertIn(why, str(e.exception))
@@ -317,7 +339,7 @@ class Fake(unittest.TestCase):
             import sys; sys.path.insert(0, {str(imagegen.HERE)!r})
             import colab, imagegen, pathlib
             colab.HERE = pathlib.Path({str(self.here)!r}); colab.LOOK_S = 1
-            imagegen.make("mesh_trellis", pathlib.Path({str(asks)!r}), {str(self.out)!r}, None, on="colab")""")
+            imagegen.make("video", pathlib.Path({str(asks)!r}), {str(self.out)!r}, None, on="colab")""")
         for sig, until in ((signal.SIGTERM, "new"), (signal.SIGINT, "exec -s"), (signal.SIGHUP, "exec -s")):
             with self.subTest(sig):
                 self.set(new_s=2 if until == "new" else 0)
@@ -359,7 +381,7 @@ class Driver(unittest.TestCase):
                     (job / "batch").mkdir(parents=True)
                     shutil.copy(imagegen.HERE / "linux" / "colab_job.py", job)
                     shutil.copy(imagegen.HERE / "models.json", job / "batch")
-                    (job / "batch" / "want.json").write_text('{"recipe": "mesh_trellis"}')
+                    (job / "batch" / "want.json").write_text('{"recipe": "video", "files": [], "ask_s": 60}')
                     for s in ("setup.sh", "fetch.sh"):
                         (job / s).write_text("sleep 60\n")
                     subprocess.run([sys.executable, "colab_job.py", str(limit), str(abandon)], cwd=job, timeout=40, env={

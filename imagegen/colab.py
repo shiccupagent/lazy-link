@@ -25,7 +25,7 @@ ROOT = "/content/lazy"
 LONGEST_S = 11 * 3600          # Google ends a session at about 12 hours; end ours first, with the results home
 PART = 16 * 2**20              # one upload request; Colab takes each file as one JSON message
 MAX_UNITS = 10
-SETUP_S, ASK_S = 1500, 900     # the default session limit: set-up, plus this per ask
+SETUP_S, ASK_S = 1500, 900     # the default session limit: set-up, plus this per ask (or the recipe's own colab.ask_s)
 LOOK_S = 45                    # one look waits this long on the machine for news
 LOST_S = 600                   # no answer for this long = give up (a lost line, not a lost machine)
 UNITS_EVERY_S = 120
@@ -208,18 +208,19 @@ class Machine:
 
     def check_card(self):
         """Google may hand out another card than the one asked for: slower, or dearer."""
-        got = self.python("import json, subprocess\n"
+        info = self.python("import json, os, subprocess\n"
                           "try:\n"
                           "    r = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total,driver_version', '--format=csv,noheader,nounits'],\n"
                           "                       capture_output=True, text=True, timeout=60)\n"
                           "    out = r.stdout.strip()\n"
                           "except Exception as e:\n"
                           "    out = ''\n"
-                          f"print({MARK!r} + json.dumps({{'smi': out}}))\n")["smi"]
+                          f"print({MARK!r} + json.dumps({{'smi': out, 'ram': os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 1e9}}))\n")
+        got = info["smi"]
         if not got:
             raise Colab(f"asked for a {self.gpu}, got a machine with no graphics card")
         name, mem, driver = (x.strip() for x in got.splitlines()[0].split(","))
-        print(f"colab: {self.name} has a {name}, {int(mem) / 1024:.0f} GB, driver {driver}", flush=True)
+        print(f"colab: {self.name} has a {name}, {int(mem) / 1024:.0f} GB, driver {driver}; {info['ram']:.0f} GB of memory", flush=True)
         if not re.search(rf"\b{re.escape(GPUS[self.gpu])}\b", name):
             raise Colab(f"asked for a {self.gpu}, got a {name}")
         if int(mem) < self.min_vram_gb * 1000:
@@ -297,13 +298,28 @@ _look(%d, %d, %d, %d)
 """
 
 
-def ask_key(r, tmpl, ask, pic):
+def model_files(r, models, asks):
+    """The recipe's model files, plus the cutout model when an ask wants one (a PC has it already, a new machine has nothing)."""
+    return r["files"] + ([models["cutout"]["model"]] if any(x.get("cutout") is True for x in asks) else [])
+
+
+def ask_key(r, models, tmpl, ask, pic):
     """What a finished ask was made from: if any of it changes, the ask is made again."""
-    h = hashlib.sha256(json.dumps([r["version"], r["files"], r.get("fixed"), ask], sort_keys=True).encode())
+    h = hashlib.sha256(json.dumps([r["version"], model_files(r, models, [ask]), r.get("fixed"), ask], sort_keys=True).encode())
     h.update(tmpl)
     if pic:
         h.update(Path(pic).read_bytes())
     return h.hexdigest()
+
+
+def unfold(tar):
+    """A folder that came as one tar (a clip's PNG frames): OUT/<folder>/..., as a job on the PC leaves it."""
+    out = tar.parent
+    with tarfile.open(tar) as t:
+        t.extractall(out, filter="data")
+        names = [i.name for i in t if i.isfile()]
+    tar.unlink()
+    return [{"name": n, "sha256": hashlib.sha256((out / n).read_bytes()).hexdigest()} for n in names]
 
 
 def pack(files, texts):
@@ -323,7 +339,7 @@ def make(key, r, models, asks, pics, out, gpu=None, limit_s=None, max_units=MAX_
     if "colab" not in r:
         ok = [k for k, v in models["recipes"].items() if isinstance(v, dict) and "colab" in v]
         sys.exit(f"imagegen make {key}: not set up for Colab (models.json recipes.<name>.colab); ready there: {', '.join(ok)}")
-    if any(models["files"][f].get("gated") for f in r["files"]):
+    if any(models["files"][f].get("gated") for f in model_files(r, models, asks)):
         sys.exit(f"imagegen make {key}: this recipe needs a key for its model files, and keys never go to Colab")
     if len({x["name"] for x in asks}) != len(asks):
         sys.exit(f"imagegen make {key}: two asks have the same name; their files would overwrite each other")
@@ -333,7 +349,7 @@ def make(key, r, models, asks, pics, out, gpu=None, limit_s=None, max_units=MAX_
     out.mkdir(parents=True, exist_ok=True)
     tmpl_file = HERE / "recipes" / f"{r['template']}.api.json"
     where = {place: src for src, place in pics}
-    keys = {x["name"]: ask_key(r, tmpl_file.read_bytes(), x, where.get(f"inputs/{x['image']}") if "image" in x else None) for x in asks}
+    keys = {x["name"]: ask_key(r, models, tmpl_file.read_bytes(), x, where.get(f"inputs/{x['image']}") if "image" in x else None) for x in asks}
     book_file = out / "colab.json"
     book = json.loads(book_file.read_text()) if book_file.exists() else {"asks": {}, "sessions": []}
 
@@ -347,7 +363,9 @@ def make(key, r, models, asks, pics, out, gpu=None, limit_s=None, max_units=MAX_
         if x not in todo:
             print(f"have  {x['name']} (made before from the same picture and settings)")
     if todo:
-        rent(key, r, todo, keys, where, out, book, book_file, gpu, limit_s or min(SETUP_S + ASK_S * len(todo), LONGEST_S), max_units, wait_s)
+        limit_s = limit_s or min(SETUP_S + r["colab"].get("ask_s", ASK_S) * len(todo), LONGEST_S)
+        want = {"recipe": key, "files": model_files(r, models, todo), "ask_s": round(limit_s)}   # one slow ask may use the whole session
+        rent(want, r, todo, keys, where, out, book, book_file, gpu, limit_s, max_units, wait_s)
     rows = [book["asks"][x["name"]]["row"] for x in asks if have(x["name"])]
     last = book["sessions"][-1] if book["sessions"] else {}
     timings = {"comfy_boot_s": last.get("comfy_boot_s"), "comfy": f"Colab {last.get('card', '')}".strip(), "runs": rows}
@@ -358,16 +376,16 @@ def make(key, r, models, asks, pics, out, gpu=None, limit_s=None, max_units=MAX_
                  "The same command again makes only those.")
 
 
-def rent(key, r, todo, keys, where, out, book, book_file, gpu, limit_s, max_units, wait_s):
+def rent(want, r, todo, keys, where, out, book, book_file, gpu, limit_s, max_units, wait_s):
     pics = [(src, place) for place, src in where.items() if place in {f"inputs/{x['image']}" for x in todo if "image" in x}]
     files = [(HERE / "linux" / "colab_job.py", "colab_job.py"), (HERE / "linux" / "setup.sh", "setup.sh"),
              (HERE / "linux" / "fetch.sh", "fetch.sh"), (HERE / "models.json", "batch/models.json"),
              (HERE / "pc" / "batch.py", "batch/batch.py"),
              (HERE / "recipes" / f"{r['template']}.api.json", f"batch/recipes/{r['template']}.api.json"),
              *((src, f"batch/{place}") for src, place in pics)]
-    job = pack(files, {"batch/asks.json": json.dumps(todo, indent=1), "batch/want.json": json.dumps({"recipe": key})})
+    job = pack(files, {"batch/asks.json": json.dumps(todo, indent=1), "batch/want.json": json.dumps(want)})
     session = {"card": gpu, "started": time.strftime("%Y-%m-%d %H:%M"), "asks": len(todo)}
-    problem, before, m = None, 0.0, Machine(gpu, r.get("min_vram_gb", 0), wait_s)
+    problem, before, m = None, 0.0, Machine(gpu, r["colab"].get("min_vram_gb", r.get("min_vram_gb", 0)), wait_s)
     with signals(stop_now):
         try:
             units = usage()
@@ -450,6 +468,7 @@ def work(m, job, keys, out, book, book_file, session, before, limit_s, max_units
                     print(f"imagegen: {x}", file=sys.stderr, flush=True)
             elif e["kind"] == "exit":
                 end = e
+                session["ram_low_gb"] = e.get("ram_low_gb")
             elif e["kind"].startswith("give_back"):
                 print(f"colab: the machine says {e['kind']}: {e['why']}", file=sys.stderr, flush=True)
         if end is None and not a["alive"]:
@@ -460,9 +479,11 @@ def work(m, job, keys, out, book, book_file, session, before, limit_s, max_units
         name = e["row"]["ask"]
         if not e["files"]:
             raise Colab(f"{name}: the recipe ended without a file")
+        files = []
         for f in e["files"]:
-            m.download(f"{ROOT}/out/{f['name']}", out / f["name"], f["size"], f["sha256"])
-        book["asks"][name] = {"key": keys[name], "row": e["row"], "files": e["files"], "card": m.card}
+            m.download(f"{ROOT}/{f['at']}", out / f["name"], f["size"], f["sha256"])
+            files += unfold(out / f["name"]) if f["folder"] else [{"name": f["name"], "sha256": f["sha256"]}]
+        book["asks"][name] = {"key": keys[name], "row": e["row"], "files": files, "card": m.card}
         save(book, book_file)
         print(f"colab: {name} is here, {e['row']['seconds']:.0f} s", flush=True)
 

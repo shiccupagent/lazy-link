@@ -9,7 +9,7 @@ ROOT/events.jsonl  one JSON line per event: phase, ready, done (an ask's files w
 ROOT/log.txt       everything the scripts print
 ROOT/seen          touched each time the small computer looks; ABANDON_S without a look = give the machine back
 """
-import hashlib, json, os, shutil, signal, subprocess, sys, threading, time, urllib.request
+import hashlib, json, os, shutil, signal, subprocess, sys, tarfile, threading, time, urllib.request
 from pathlib import Path
 
 ROOT = Path(os.environ.get("LAZY_COLAB_ROOT", "/content/lazy"))
@@ -18,6 +18,7 @@ OUT = ROOT / "out"
 ABANDON_S = 900      # the small computer looks about once a minute
 T0 = time.time()
 LOCK = threading.Lock()
+RAM = {"low": None}      # the least free memory seen, GB: a model too big for the machine's memory dies without a word
 
 
 def event(kind, **more):
@@ -43,10 +44,20 @@ def give_back(why):
         event("give_back_failed", why=str(e)[:300])
 
 
+def free_ram():
+    try:
+        text = Path("/proc/meminfo").read_text()
+    except OSError:
+        return   # not Linux (the test on a Mac)
+    gb = int(text.split("MemAvailable:")[1].split()[0]) / 1e6
+    RAM["low"] = round(min(gb, RAM["low"] or gb), 1)
+
+
 def watch(limit_s, abandon_s):
     """Runs beside the work: past the session's limit, or with nobody looking, stop everything and give it back."""
     while True:
         time.sleep(min(5, abandon_s / 4))
+        free_ram()
         idle = time.time() - (ROOT / "seen").stat().st_mtime
         if time.time() - T0 > limit_s:
             why = f"the session's limit of {limit_s:.0f} s"
@@ -89,7 +100,7 @@ def follow(p, prefix, on_line=lambda s: None):
 
 
 def fail(phase, why):
-    event("exit", ok=False, phase=phase, why=why)
+    event("exit", ok=False, phase=phase, why=f"{why} (least free memory: {RAM['low']} GB)")
     raise SystemExit(1)
 
 
@@ -107,14 +118,15 @@ def sha256(p):
 
 def main(limit_s):
     models = json.loads((JOB / "batch" / "models.json").read_text(encoding="utf-8"))
-    key = json.loads((JOB / "batch" / "want.json").read_text())["recipe"]
+    want = json.loads((JOB / "batch" / "want.json").read_text())   # {"recipe", "files": its model files, "ask_s": longest one ask may take}
+    key = want["recipe"]
     work = ROOT / "work"
     env = clean_env(work)
 
     # 1. ComfyUI and the model files at the same time: one waits for package servers, the other for Hugging Face
     event("phase", name="setup")
     dirs = {}
-    for name, extra in (("setup", None), ("fetch", models["recipes"][key]["files"])):
+    for name, extra in (("setup", None), ("fetch", want["files"])):
         d = dirs[name] = ROOT / name
         d.mkdir(parents=True)
         shutil.copy(JOB / f"{name}.sh", d / "job.sh")
@@ -153,15 +165,21 @@ def main(limit_s):
         if not line.startswith('{"model"'):
             return
         x = json.loads(line)
-        found = sorted(p for p in OUT.iterdir() if p.is_file() and
-                       (p.name.startswith(f"{x['ask']}__{key}.") or p.name.startswith(f"{x['ask']}__{key}-")))
-        event("done", row=x, files=[{"name": p.name, "size": p.stat().st_size, "sha256": sha256(p)} for p in found])
+        files = []
+        for p in sorted(p for p in OUT.iterdir() if p.name.startswith((f"{x['ask']}__{key}.", f"{x['ask']}__{key}-"))):
+            folder = p.is_dir()
+            if folder:   # a clip's PNG frames: one file to send instead of a hundred
+                p, d = ROOT / f"{p.name}.tar", p
+                with tarfile.open(p, "w") as t:
+                    t.add(d, arcname=d.name)
+            files.append({"name": p.name, "at": p.relative_to(ROOT).as_posix(), "folder": folder, "size": p.stat().st_size, "sha256": sha256(p)})
+        event("done", row=x, files=files)
 
     event("phase", name="make")
-    code = follow(start("make", [str(py), "-u", "batch.py"], JOB / "batch", {**env, "RENDER_OUT": str(OUT)}), "make", row)
+    code = follow(start("make", [str(py), "-u", "batch.py"], JOB / "batch", {**env, "RENDER_OUT": str(OUT), "LAZY_ASK_S": str(want["ask_s"])}), "make", row)
     if code:
         fail("make", f"batch.py ended with {code}")
-    event("exit", ok=True)
+    event("exit", ok=True, ram_low_gb=RAM["low"])
 
 
 if __name__ == "__main__":

@@ -641,10 +641,6 @@
     "image"
    ],
    "min_vram_gb": 16,
-   "colab": {
-    "gpu": "L4",
-    "_doc": "this recipe may run on a rented Google Colab machine (make --on colab, colab.py). A recipe without this entry is refused there"
-   },
    "_doc": "the mesh template with its three switches (314, 315, 318) wired to the TRELLIS.2 branch, so the Pixal3D conditioning, MoGe-2 (nodes 55, 56, 242, 298) and the Pixal3D model (319) are no longer reachable: ComfyUI neither checks nor runs them. Made 2026-12-17 when MoGe-2's weights turned out non-commercial; quality against the old mesh recipe in its 'tested' note.",
    "tested": "2026-12-17, four Rob a House props (lamp, hot-water bottle, TV, vase; faces 2000, texture 1024, same pictures and seed as the 12-07 run on the old mesh recipe), turntables side by side, judged by the chat: TRELLIS.2 alone won 3 of 4 (the lamp and vase stand upright where the old ones leaned, the TV came out whole where the old one shattered); the hot-water bottle was mixed (knit kept, but it lay on its back). 260-595 s an object on a 3090, the same as the old recipe; comfy.log names no MoGe or Pixal3D file. Sheet: outputs/_lanes/tatami-test/mesh-trellis/compare-sheet.jpg on the Mac that ran it"
   },
@@ -696,7 +692,13 @@
    "frames": ["8", 0],
    "fps": 24,
    "_doc": "ask: {name, params: {prompt, seconds (or length = 4n+1 frames), width, height (multiples of 32; 1280x704 native, 768x768 or 512x512 are quicker), seed}, image: first frame (optional), loop: S, cutout: true, frames: true}. <name>__video.mp4; loop S crossfades the last S seconds into the first; cutout adds <name>__video-cutout.webm (VP9 with alpha, BiRefNet per frame) and frames adds its PNG frames. cutout true = BiRefNet per frame (solid things; it drops motion-blurred ones), cutout \"black\" = brightness key for glows, sparks and things falling on black. The negative prompt is the template's own (Chinese, as Wan was trained). Kiln (3090) 2026-11-04: 768x768 3 s 145 s cold / 109 s warm, 1280x704 4 s 261 s, 512x512 3 s 72 s; 12-16 GB in use after a clip.",
-   "min_vram_gb": 16
+   "min_vram_gb": 16,
+   "colab": {
+    "gpu": "T4",
+    "min_vram_gb": 15,
+    "ask_s": 2400,
+    "_doc": "this recipe may run on a rented Google Colab machine (make --on colab, colab.py); a recipe without this entry is refused there. gpu: the card asked for; min_vram_gb: a T4 calls itself 15 GB; ask_s: the session's limit grows by this much per ask"
+   }
   }
  }
 }

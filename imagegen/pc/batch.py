@@ -266,6 +266,9 @@ def clear_leftovers():
         print(f"batch: removed {len(stale)} leftover output(s) from an earlier job", flush=True)
 
 
+ASK_LIMIT_S = int(os.environ.get("LAZY_ASK_S", "1800"))   # longer on a rented slower card (linux/colab_job.py)
+
+
 def run_one(g):
     own_prefixes(g)
     t0 = time.time()
@@ -283,8 +286,8 @@ def run_one(g):
             files = [f for o in h[pid]["outputs"].values() for v in o.values() if isinstance(v, list)
                      for f in v if isinstance(f, dict) and "filename" in f and f.get("type") == "output"]
             return time.time() - t0, files
-        if time.time() - t0 > 1800:
-            sys.exit("batch: one ask took over 30 min; giving up")
+        if time.time() - t0 > ASK_LIMIT_S:
+            sys.exit(f"batch: one ask took over {ASK_LIMIT_S / 60:.0f} min; giving up")
         time.sleep(0.25)
 
 
