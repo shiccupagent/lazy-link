@@ -420,8 +420,15 @@ def rent(want, r, todo, keys, where, out, book, book_file, gpu, limit_s, max_uni
              (HERE / "recipes" / f"{r['template']}.api.json", f"batch/recipes/{r['template']}.api.json"),
              *((src, f"batch/{place}") for src, place in pics)]
     job = pack(files, {"batch/asks.json": json.dumps(todo, indent=1), "batch/want.json": json.dumps(want)})
-    session = {"card": gpu, "started": time.strftime("%Y-%m-%d %H:%M"), "asks": len(todo)}
-    problem, before, m = None, 0.0, Machine(gpu, r["colab"].get("min_vram_gb", r.get("min_vram_gb", 0)), wait_s)
+    hire(job, {x["name"]: keys[x["name"]] for x in todo}, out, book, book_file, gpu, limit_s, max_units, wait_s,
+         r["colab"].get("min_vram_gb", r.get("min_vram_gb", 0)), f"{len(files)} files, {len(job) / 1e6:.1f} MB ({len(pics)} pictures)")
+
+
+def hire(job, keys, out, book, book_file, gpu, limit_s, max_units, wait_s=CARD_WAIT_S, min_vram_gb=0, what=""):
+    """Rent one machine for a packed job, within every limit, and stop it on every way out. The job is any tar with a
+    colab_job.py that writes the events work() reads; keys = {ask: what it is made from} of the asks to bring home."""
+    session = {"card": gpu, "started": time.strftime("%Y-%m-%d %H:%M"), "asks": len(keys)}
+    problem, before, m = None, 0.0, Machine(gpu, min_vram_gb, wait_s)
     with signals(stop_now):
         try:
             units = usage()
@@ -436,8 +443,8 @@ def rent(want, r, todo, keys, where, out, book, book_file, gpu, limit_s, max_uni
             ours = [n for n, _, _ in sessions() if n.startswith(PREFIX)]
             if ours:
                 sys.exit(f"imagegen: a Lazy Link machine is already running on Colab ({', '.join(ours)}). Wait for it, or: imagegen.py colab stop")
-            print(f"colab: {len(todo)} ask(s) on a {gpu}; at most {limit_s / 60:.0f} min and {max_units:.3g} units (today: {day:.3g} of {DAY_UNITS} left). "
-                  f"Going up: {len(files)} files, {len(job) / 1e6:.1f} MB ({len(pics)} pictures)", flush=True)
+            print(f"colab: {len(keys)} ask(s) on a {gpu}; at most {limit_s / 60:.0f} min and {max_units:.3g} units (today: {day:.3g} of {DAY_UNITS} left). "
+                  f"Going up: {what or f'{len(job) / 1e6:.1f} MB'}", flush=True)
             with m:
                 work(m, job, keys, out, book, book_file, session, before, limit_s, max_units, lambda units: charge(today, used + units))
         except Colab as e:
