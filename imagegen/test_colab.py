@@ -113,7 +113,7 @@ class Fake(unittest.TestCase):
         self.out = self.tmp / "out"
         for p in (mock.patch.dict(os.environ, {"FAKE_COLAB": str(d), "PATH": f"{d / 'bin'}:{os.environ['PATH']}", "UV_CONSTRAINT": "x", "TBE_RUNTIME_ADDR": ""}),   # never the real machine's own give-back address
                  
-                  mock.patch.object(colab, "HERE", here), mock.patch.object(colab, "LOOK_S", 1), mock.patch.object(colab, "UNITS_EVERY_S", 0),
+                  mock.patch.object(colab, "HERE", here), mock.patch.object(colab, "LEDGER", self.tmp / "day.json"), mock.patch.object(colab, "LOOK_S", 1), mock.patch.object(colab, "UNITS_EVERY_S", 0),
                   mock.patch.object(colab.time, "sleep", lambda s, real=time.sleep: real(min(s, 0.05)))):
             p.start()
             self.addCleanup(p.stop)
@@ -312,6 +312,28 @@ class Fake(unittest.TestCase):
         self.assertIn("no Colab units left", end)
         self.assertEqual(self.calls("new"), [])
 
+    def test_the_day_has_a_cap(self):
+        day = self.tmp / "day.json"
+        with contextlib.redirect_stdout(io.StringIO()):
+            for left, used in ((50, 0), (48, 2), (48, 2), (600, 2), (599.5, 2.5)):   # 600: the next month's units came
+                self.set(units=left)
+                colab.usage()
+                self.assertEqual(colab.count_day(), used)
+        self.batch(60)
+        day.write_text(json.dumps({"day": time.strftime("%Y-%m-%d"), "used": 19, "left": 50}))
+        self.set(units=50, burn=0.5, t0=time.time())
+        _, text = self.make("lamp", max_units=100)   # --max-units cannot go past the day
+        self.assertIn("stopped at 1 units", text)
+        self.assertEqual(self.running(), {})
+        n = len(self.calls("new"))
+        end, _ = self.make("lamp")
+        self.assertIn("today's 20 Colab units are used", end)
+        self.assertEqual(len(self.calls("new")), n)
+        day.write_text(json.dumps({"day": "2026-01-01", "used": 20, "left": 50}))   # yesterday's do not count
+        self.batch(0)
+        self.set(units=50, burn=0, t0=time.time())
+        self.assertIsNone(self.make("lamp")[0])
+
     def test_not_signed_in(self):
         self.set(signed_out=True)
         end, text = self.make("lamp")
@@ -350,7 +372,7 @@ class Fake(unittest.TestCase):
         code = textwrap.dedent(f"""
             import sys; sys.path.insert(0, {str(imagegen.HERE)!r})
             import colab, imagegen, pathlib
-            colab.HERE = pathlib.Path({str(self.here)!r}); colab.LOOK_S = 1
+            colab.HERE = pathlib.Path({str(self.here)!r}); colab.LOOK_S = 1; colab.LEDGER = pathlib.Path({str(self.tmp / "day.json")!r})
             imagegen.make("video", pathlib.Path({str(asks)!r}), {str(self.out)!r}, None, on="colab")""")
         for sig, until in ((signal.SIGTERM, "new"), (signal.SIGINT, "exec -s"), (signal.SIGHUP, "exec -s")):
             with self.subTest(sig):

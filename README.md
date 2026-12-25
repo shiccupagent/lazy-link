@@ -85,7 +85,7 @@ The main path above is a **Mac controlling a Windows PC**. Other mixes:
 | Linux → Windows | `./install-mac.sh` works on Linux too (it only uses `ssh-keygen`) | not yet tested |
 | Any → Linux | [docs/LINUX-PC.md](docs/LINUX-PC.md) | pictures, sound, chat and speech now run there; tested on CPU in a virtual machine; GPU not yet tested on real hardware |
 | Any → Mac (Apple Silicon) | [docs/MAC-PC.md](docs/MAC-PC.md) | setup, undo, job runner, check and the picture, sound, chat and speech scripts written; tested on one Mac without a second machine; the real setup run and the models not yet |
-| Any → Google Colab, no PC of your own | `imagegen.py make video ASKS.json --out DIR --on colab` | short clips only; needs a Colab plan and Google's `google-colab-cli`; stops the rented machine by itself, and stops at 10 compute units unless you say otherwise; your pictures go to Google's machine |
+| Any → Google Colab, no PC of your own | `imagegen.py make video ASKS.json --out DIR --on colab` | short clips only; needs a Colab plan and Google's `google-colab-cli`; stops the rented machine by itself, and stops at 10 compute units a batch and 20 a day; about 0.3 units and 12 to 16 min per 3 s clip on a T4; your pictures go to Google's machine |
 
 ## Try these first
 Each one runs the real commands on your PC and ends in a file to open, in `out/try/<name>/`:

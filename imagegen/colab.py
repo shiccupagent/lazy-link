@@ -9,8 +9,9 @@ One run = one rented machine for the whole batch:
   the models, makes the asks -> each finished file comes back at once, sha256 checked -> stop the machine -> units after
 
 The machine is stopped on every way out (done, failed, Ctrl-C, kill), and the stop is checked. If this computer dies,
-the machine gives itself back after 15 minutes without a look (colab_job.py). Two limits end a run early: --timeout
-(the whole session, seconds) and --max-units. Finished files are kept; the same command again makes only the rest.
+the machine gives itself back after 15 minutes without a look (colab_job.py). Three limits end a run early: --timeout
+(the whole session, seconds), --max-units (10) and the day's units (DAY_UNITS, all batches together). Finished files are
+kept; the same command again makes only the rest.
 
 What goes up: models.json, the recipe, four scripts, asks.json and the asks' pictures. Never config.json, never a key.
 Only recipes with a "colab" entry in models.json run there. Send only pictures you may share with a cloud service.
@@ -24,7 +25,9 @@ GPUS = {"L4": "L4", "T4": "T4", "A100": "A100", "H100": "H100", "G4": "RTX PRO 6
 ROOT = "/content/lazy"
 LONGEST_S = 11 * 3600          # Google ends a session at about 12 hours; end ours first, with the results home
 PART = 16 * 2**20              # one upload request; Colab takes each file as one JSON message
-MAX_UNITS = 10
+MAX_UNITS = 10                 # one batch stops here (--max-units)
+DAY_UNITS = 20                 # and all batches of one day here, whatever --max-units says
+LEDGER = Path.home() / ".lazy-link-colab.json"   # what was used today, counted on this computer for every checkout
 SETUP_S, ASK_S = 1500, 900     # the default session limit: set-up, plus this per ask (or the recipe's own colab.ask_s)
 LOOK_S = 45                    # one look waits this long on the machine for news
 LOST_S = 600                   # no answer for this long = give up (a lost line, not a lost machine)
@@ -90,7 +93,22 @@ def usage():
     got = [re.search(p, text) for p in (r"balance:\s*(-?[\d.]+)", r"rate:\s*(-?[\d.]+)", r"assignments:\s*(\d+)")]
     if not all(got):
         raise Colab("colab usage: could not read the units left")
+    count_day(float(got[0][1]))
     return float(got[0][1]), float(got[1][1]), int(got[2][1])
+
+
+def count_day(left=None):
+    """Units used today: every drop in the units left since the day's first look, also when somebody else used them.
+    A rise (the plan's next month) counts as nothing."""
+    today = time.strftime("%Y-%m-%d")
+    book = json.loads(LEDGER.read_text()) if LEDGER.exists() else {}
+    if book.get("day") != today:
+        book = {"day": today, "used": 0.0, "left": left}
+    if left is not None:
+        if book["left"] is not None:
+            book["used"] = round(book["used"] + max(0.0, book["left"] - left), 2)
+        save({**book, "left": left}, LEDGER)
+    return book["used"]
 
 
 def sessions():
@@ -414,10 +432,14 @@ def rent(want, r, todo, keys, where, out, book, book_file, gpu, limit_s, max_uni
             before = show_usage("before", units)
             if before < 0.5:
                 sys.exit("imagegen: no Colab units left. Nothing started; they come back with the plan's next month.")
+            day = DAY_UNITS - count_day()
+            if day < 0.5:
+                sys.exit(f"imagegen: today's {DAY_UNITS} Colab units are used ({LEDGER}). Nothing started; it can go on tomorrow.")
+            max_units = min(max_units, day)
             ours = [n for n, _, _ in sessions() if n.startswith(PREFIX)]
             if ours:
                 sys.exit(f"imagegen: a Lazy Link machine is already running on Colab ({', '.join(ours)}). Wait for it, or: imagegen.py colab stop")
-            print(f"colab: {len(todo)} ask(s) on a {gpu}; at most {limit_s / 60:.0f} min and {max_units:g} units. "
+            print(f"colab: {len(todo)} ask(s) on a {gpu}; at most {limit_s / 60:.0f} min and {max_units:.3g} units (today: {day:.3g} of {DAY_UNITS} left). "
                   f"Going up: {len(files)} files, {len(job) / 1e6:.1f} MB ({len(pics)} pictures)", flush=True)
             with m:
                 work(m, job, keys, out, book, book_file, session, before, limit_s, max_units)
@@ -521,7 +543,7 @@ def work(m, job, keys, out, book, book_file, session, before, limit_s, max_units
             session["units_by_clock"] = round(rate * age / 3600, 2)
             spent = max(used, session["units_by_clock"])   # Google's count can lag, the clock cannot
             over = (f"the session's limit of {limit_s / 60:.0f} min" if age > limit_s else
-                    f"{max_units:g} units" if spent >= max_units else
+                    f"{max_units:.3g} units" if spent >= max_units else
                     "no units left" if before - spent < 0.2 else None)
             try:
                 end = look(0 if over else LOOK_S)
@@ -551,6 +573,7 @@ def work(m, job, keys, out, book, book_file, session, before, limit_s, max_units
 def command(what):
     try:
         show_usage("now")
+        print(f"colab today: {count_day():.2f} of {DAY_UNITS} units used")
         rows = sessions()
         for n, e, card in rows:
             print(f"  {n}  {card}  {e}")
