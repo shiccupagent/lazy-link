@@ -697,7 +697,8 @@
     "gpu": "T4",
     "min_vram_gb": 15,
     "ask_s": 2400,
-    "_doc": "this recipe may run on a rented Google Colab machine (make --on colab, colab.py); a recipe without this entry is refused there. gpu: the card asked for; min_vram_gb: a T4 calls itself 15 GB; ask_s: the session's limit grows by this much per ask"
+    "_doc": "this recipe may run on a rented Google Colab machine (make --on colab, colab.py); a recipe without this entry is refused there. gpu: the card asked for; min_vram_gb: a T4 calls itself 15 GB; ask_s: the session's limit grows by this much per ask",
+    "tested": "2026-12-25, two clips from start pictures (704x1280, 3 s and 2.5 s) on a T4 with 15 GB, against the same asks and seed on a 3090: the same motion and look, small flaws in other places (SSIM 0.96 and 0.98). 948 and 708 s, each with the model load; set-up 5.4 to 5.9 min; 1.32 units an hour. The machine's own memory (14 GB) went down to 1.0 GB free, so a much longer clip may not fit. cutout, loop and frames: only the offline test, never on a real Colab machine"
    }
   }
  }

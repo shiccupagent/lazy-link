@@ -27,6 +27,7 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   The machine is stopped on every way out, and gives itself back after 15 minutes if this computer dies; it stops at `--max-units` or `--timeout`
   (the whole session). Finished files are kept, the same command again makes only the rest, DIR/colab.json has minutes and units.
   Refused: a recipe with no `"colab"` entry in models.json, a blocked or gated model, another card than asked for, no units left.
+  A T4 takes about 12 to 16 min for a 2.5 to 3 s clip at 704x1280, plus 6 min set-up (0.8 units for two such clips, one stop and one dead machine included).
   A card is never promised: with none free it asks again every 3 minutes for `--wait-min` minutes (free), then says so.
   `imagegen.py colab usage | stop` = units left and machines running / stop ours. Everything sent leaves the house: only pictures the user may share with a
   cloud service, never photos of real people, voices or keys. Test: `imagegen/test_colab.py` (a stand-in for Google's tool; Linux or Mac).
