@@ -29,12 +29,17 @@ SETUP_S, ASK_S = 1500, 900     # the default session limit: set-up, plus this pe
 LOOK_S = 45                    # one look waits this long on the machine for news
 LOST_S = 600                   # no answer for this long = give up (a lost line, not a lost machine)
 UNITS_EVERY_S = 120
+CARD_WAIT_S, CARD_RETRY_S = 1800, 180   # no card free: ask again this often, for this long. It costs nothing
 DRIVER_MARGIN_S = 300          # the machine's own limit comes this much after ours
 MARK = "LAZY "
 
 
 class Colab(Exception):
     """Something the Colab tool said no to; the message is safe to print."""
+
+
+class Busy(Colab):
+    """Google has none of these cards free right now (2026-12-25, a Friday 07:24: HTTP 503 for an L4)."""
 
 
 class Stopped(SystemExit):
@@ -117,14 +122,25 @@ def stop_now(num, frame):
 class Machine:
     """`with Machine("L4") as m:` rents one, checks its card, and stops it on every way out."""
 
-    def __init__(self, gpu, min_vram_gb=0):
-        self.gpu, self.min_vram_gb = gpu, min_vram_gb
+    def __init__(self, gpu, min_vram_gb=0, wait_s=0):
+        self.gpu, self.min_vram_gb, self.wait_s = gpu, min_vram_gb, wait_s
         self.name, self.endpoint = PREFIX + time.strftime("%m%d-%H%M%S"), None
         self.began = None      # set just before Google is asked for a machine
         self.maybe = False     # True from then on, until Google's own list says that none of ours is running
         self.card = gpu
 
     def __enter__(self):
+        give_up = time.time() + self.wait_s
+        while True:
+            try:
+                return self.rent()
+            except Busy as e:
+                if time.time() + CARD_RETRY_S > give_up:
+                    raise Colab(f"no {self.gpu} free at Google, asked for {self.wait_s / 60:.0f} min. Nothing was used. Try later, or another --gpu ({e})")
+                print(f"colab: {time.strftime('%H:%M')} no {self.gpu} free at Google, asking again in {CARD_RETRY_S / 60:.0f} min", flush=True)
+                time.sleep(CARD_RETRY_S)   # a signal ends this at once
+
+    def rent(self):
         late = []
         before = {e for _, e, _ in sessions()}
         self.began, self.maybe = time.time(), True
@@ -132,6 +148,10 @@ class Machine:
             with signals(lambda num, frame: late.append(num)):   # a signal now waits until we know what we rented
                 try:
                     call(["new", "-s", self.name, "--gpu", self.gpu], 900)
+                except Colab as e:
+                    if re.search(r"HTTP 50[234] while allocating", str(e)):
+                        raise Busy(str(e))
+                    raise
                 finally:
                     self.find(before)
             if late:
@@ -297,7 +317,7 @@ def pack(files, texts):
     return buf.getvalue()
 
 
-def make(key, r, models, asks, pics, out, gpu=None, limit_s=None, max_units=MAX_UNITS):
+def make(key, r, models, asks, pics, out, gpu=None, limit_s=None, max_units=MAX_UNITS, wait_s=CARD_WAIT_S):
     """asks and pics as imagegen.make() prepared them (pics: [(local file, inputs/<name>)]). Leaves OUT as a job on the
     PC does: <name>__<key>.<ext>, timings.json, comfy.log, plus colab.json (what was made, from what, at what cost)."""
     if "colab" not in r:
@@ -327,7 +347,7 @@ def make(key, r, models, asks, pics, out, gpu=None, limit_s=None, max_units=MAX_
         if x not in todo:
             print(f"have  {x['name']} (made before from the same picture and settings)")
     if todo:
-        rent(key, r, todo, keys, where, out, book, book_file, gpu, limit_s or min(SETUP_S + ASK_S * len(todo), LONGEST_S), max_units)
+        rent(key, r, todo, keys, where, out, book, book_file, gpu, limit_s or min(SETUP_S + ASK_S * len(todo), LONGEST_S), max_units, wait_s)
     rows = [book["asks"][x["name"]]["row"] for x in asks if have(x["name"])]
     last = book["sessions"][-1] if book["sessions"] else {}
     timings = {"comfy_boot_s": last.get("comfy_boot_s"), "comfy": f"Colab {last.get('card', '')}".strip(), "runs": rows}
@@ -338,7 +358,7 @@ def make(key, r, models, asks, pics, out, gpu=None, limit_s=None, max_units=MAX_
                  "The same command again makes only those.")
 
 
-def rent(key, r, todo, keys, where, out, book, book_file, gpu, limit_s, max_units):
+def rent(key, r, todo, keys, where, out, book, book_file, gpu, limit_s, max_units, wait_s):
     pics = [(src, place) for place, src in where.items() if place in {f"inputs/{x['image']}" for x in todo if "image" in x}]
     files = [(HERE / "linux" / "colab_job.py", "colab_job.py"), (HERE / "linux" / "setup.sh", "setup.sh"),
              (HERE / "linux" / "fetch.sh", "fetch.sh"), (HERE / "models.json", "batch/models.json"),
@@ -347,7 +367,7 @@ def rent(key, r, todo, keys, where, out, book, book_file, gpu, limit_s, max_unit
              *((src, f"batch/{place}") for src, place in pics)]
     job = pack(files, {"batch/asks.json": json.dumps(todo, indent=1), "batch/want.json": json.dumps({"recipe": key})})
     session = {"card": gpu, "started": time.strftime("%Y-%m-%d %H:%M"), "asks": len(todo)}
-    problem, before, m = None, 0.0, Machine(gpu, r.get("min_vram_gb", 0))
+    problem, before, m = None, 0.0, Machine(gpu, r.get("min_vram_gb", 0), wait_s)
     with signals(stop_now):
         try:
             units = usage()

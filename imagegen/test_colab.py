@@ -30,6 +30,8 @@ elif cmd == "sessions":
 elif cmd == "new":
     if cfg.get("new") == "refused":
         print("[colab] Backend rejected accelerator 'L4'. You may not have quota.", file=sys.stderr); sys.exit(1)
+    if cfg.get("busy", 0) > len([1 for s in (D / "calls.txt").read_text().splitlines() if s.startswith("new")]) - 1:
+        print("[colab] Backend returned HTTP 503 while allocating L4. If this is a newly entitled account", file=sys.stderr); sys.exit(1)
     shutil.rmtree(D / "vm/content", ignore_errors=True); (D / "vm/content").mkdir(parents=True)   # each machine starts empty
     ses["gpu-l4-" + str(len(ses))] = "?" if cfg.get("new") == "lost" else arg("-s"); save()
     if cfg.get("new") == "lost": sys.exit(1)
@@ -223,6 +225,17 @@ class Fake(unittest.TestCase):
         end, text = self.make("lamp")
         self.assertIn("Backend rejected", text)
         self.assertEqual(self.running(), {})
+
+    def test_waits_for_a_card(self):
+        self.set(busy=2)
+        with mock.patch.object(colab, "CARD_RETRY_S", 0.1):
+            end, text = self.make("lamp", wait_min=1)
+        self.assertIsNone(end, text)
+        self.assertEqual((len(self.calls("new")), self.running()), (3, {}))
+        self.set(busy=99)
+        end, text = self.make("vase", wait_min=0)
+        self.assertIn("no L4 free at Google", text)
+        self.assertEqual((len(self.calls("new")), self.running()), (4, {}))
 
     def test_new_fails_but_google_started_one(self):
         self.set(new="said_no_but_did")

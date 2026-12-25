@@ -9,7 +9,7 @@ headless) and bring the files back to the Mac. Models, licences and settings: mo
   imagegen.py one "prompt" --out DIR [--model krea2] [--size 1024x1024] [--seed N] [--name N]
   imagegen.py fetch [--models krea2] [--recipes audio,mesh]   download missing model files (official repos, sha256-checked)
   imagegen.py make RECIPE ASKS.json --out DIR   sound (sfx, audio), 3D (mesh_trellis), normal maps (normals, normals_scene) or video from a recipe
-  imagegen.py make mesh_trellis ASKS.json --out DIR --on colab [--gpu L4] [--max-units 10] [--timeout S]
+  imagegen.py make mesh_trellis ASKS.json --out DIR --on colab [--gpu L4] [--max-units 10] [--timeout S] [--wait-min 30]
                                              the same on a rented Google Colab machine when the PC is busy (colab.py)
   imagegen.py colab usage | stop             Colab units left and machines running; stop the ones we started
   imagegen.py facet GLB... --out DIR [--colors K] [--cells N]   low-poly faceted copies (flat normals + face colours)
@@ -310,7 +310,7 @@ def ask_errors(key, r, asks):
     return errs
 
 
-def make(key, asks, out, timeout, on="pc", gpu=None, max_units=None):
+def make(key, asks, out, timeout, on="pc", gpu=None, max_units=None, wait_min=None):
     """on="colab": the same recipe on a rented Google Colab machine (colab.py); every check before and after is the same."""
     r = MODELS["recipes"][key]
     blocked = [f"{f}: {MODELS['files'][f]['blocked']}" for f in r["files"] if MODELS["files"][f].get("blocked")]
@@ -343,7 +343,8 @@ def make(key, asks, out, timeout, on="pc", gpu=None, max_units=None):
         pics.append((src, f"inputs/{x['image']}"))
     if on == "colab":
         import colab
-        colab.make(key, r, MODELS, asks, pics, out, gpu, timeout, colab.MAX_UNITS if max_units is None else max_units)
+        colab.make(key, r, MODELS, asks, pics, out, gpu, timeout, colab.MAX_UNITS if max_units is None else max_units,
+                   colab.CARD_WAIT_S if wait_min is None else wait_min * 60)
     else:
         make_on_pc(key, r, asks, pics, out, timeout)
     t = json.loads((out / "timings.json").read_text(encoding="utf-8-sig"))
@@ -405,6 +406,7 @@ def main():
     mk.add_argument("--on", choices=["pc", "colab"], default="pc", help="colab: a rented Google Colab machine instead of your PC (colab.py)")
     mk.add_argument("--gpu", help="with --on colab: L4 (default), T4, A100, H100 or G4")
     mk.add_argument("--max-units", type=float, help="with --on colab: stop at this many compute units (default 10)")
+    mk.add_argument("--wait-min", type=float, help="with --on colab: how long to keep asking when Google has no such card free (default 30; it costs nothing)")
     co = sub.add_parser("colab", help="usage: units left and machines running; stop: stop the ones make --on colab started")
     co.add_argument("what", choices=["usage", "stop"])
     cv = sub.add_parser("convert"); cv.add_argument("templates", nargs="+")
@@ -444,9 +446,9 @@ def main():
         w, h = (int(x) for x in a.size.lower().split("x"))
         run([{"name": a.name, "prompt": a.prompt, "w": w, "h": h, "seed": a.seed, "cutout": a.cutout}], model_keys(a.model), a.out, a.timeout)
     elif a.cmd == "make":
-        if a.on == "pc" and (a.gpu or a.max_units is not None):
-            sys.exit("imagegen make: --gpu and --max-units go with --on colab")
-        make(a.recipe, Path(a.asks).resolve(), a.out, a.timeout, a.on, a.gpu, a.max_units)
+        if a.on == "pc" and (a.gpu or a.max_units is not None or a.wait_min is not None):
+            sys.exit("imagegen make: --gpu, --max-units and --wait-min go with --on colab")
+        make(a.recipe, Path(a.asks).resolve(), a.out, a.timeout, a.on, a.gpu, a.max_units, a.wait_min)
     elif a.cmd == "colab":
         import colab
         colab.command(a.what)

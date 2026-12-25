@@ -20,13 +20,14 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   params are refused too (give each take its own `seed`). The default `--timeout` grows with the batch (models.json `ask_s`).
   mesh params: `faces` (triangles after decimation; 4000-5000 for phone props, the normal map keeps the detail),
   `texture` (map size in px, 256-4096; a number, never true/false), `seed`. `make` refuses asks that don't fit (models.json "limits").
-- `./imagegen/imagegen.py make mesh_trellis ASKS.json --out DIR --on colab [--gpu L4] [--max-units 10] [--timeout S]`: the same recipe on
+- `./imagegen/imagegen.py make mesh_trellis ASKS.json --out DIR --on colab [--gpu L4] [--max-units 10] [--timeout S] [--wait-min 30]`: the same recipe on
   a rented Google Colab machine when the PC is busy (imagegen/colab.py): same graph, model files (sha256), asks, output names and checks;
   the PC stays the default. One machine for the whole batch, so send everything in one ASKS.json. Needs Google's tool (`uv tool install google-colab-cli`), and
   the user signs in once by running `colab usage`; it uses the compute units of a plan they already have. Never run `colab pay`.
   The machine is stopped on every way out, and gives itself back after 15 minutes if this computer dies; it stops at `--max-units` or `--timeout`
   (the whole session). Finished files are kept, the same command again makes only the rest, DIR/colab.json has minutes and units.
   Refused: a recipe with no `"colab"` entry in models.json, a blocked or gated model, another card than asked for, no units left.
+  A card is never promised: with none free it asks again every 3 minutes for `--wait-min` minutes (free), then says so.
   `imagegen.py colab usage | stop` = units left and machines running / stop ours. Everything sent leaves the house: only pictures the user may share with a
   cloud service, never photos of real people, voices or keys. Test: `imagegen/test_colab.py` (a stand-in for Google's tool; Linux or Mac).
 - `./imagegen/imagegen.py make video ASKS.json --out DIR`: short clips from a prompt, or from a picture as the first frame (Wan 2.2
