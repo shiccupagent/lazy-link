@@ -93,22 +93,18 @@ def usage():
     got = [re.search(p, text) for p in (r"balance:\s*(-?[\d.]+)", r"rate:\s*(-?[\d.]+)", r"assignments:\s*(\d+)")]
     if not all(got):
         raise Colab("colab usage: could not read the units left")
-    count_day(float(got[0][1]))
     return float(got[0][1]), float(got[1][1]), int(got[2][1])
 
 
-def count_day(left=None):
-    """Units used today: every drop in the units left since the day's first look, also when somebody else used them.
-    A rise (the plan's next month) counts as nothing."""
-    today = time.strftime("%Y-%m-%d")
+def used_today():
+    """Units our batches used since midnight, counted on this computer; somebody else's notebook does not count."""
     book = json.loads(LEDGER.read_text()) if LEDGER.exists() else {}
-    if book.get("day") != today:
-        book = {"day": today, "used": 0.0, "left": left}
-    if left is not None:
-        if book["left"] is not None:
-            book["used"] = round(book["used"] + max(0.0, book["left"] - left), 2)
-        save({**book, "left": left}, LEDGER)
-    return book["used"]
+    return book["used"] if book.get("day") == time.strftime("%Y-%m-%d") else 0.0
+
+
+def charge(day, used):
+    """Written while a batch runs, so a killed one counts too. A batch counts on the day it began."""
+    save({"day": day, "used": round(used, 2)}, LEDGER)
 
 
 def sessions():
@@ -432,7 +428,8 @@ def rent(want, r, todo, keys, where, out, book, book_file, gpu, limit_s, max_uni
             before = show_usage("before", units)
             if before < 0.5:
                 sys.exit("imagegen: no Colab units left. Nothing started; they come back with the plan's next month.")
-            day = DAY_UNITS - count_day()
+            today, used = time.strftime("%Y-%m-%d"), used_today()
+            day = DAY_UNITS - used
             if day < 0.5:
                 sys.exit(f"imagegen: today's {DAY_UNITS} Colab units are used ({LEDGER}). Nothing started; it can go on tomorrow.")
             max_units = min(max_units, day)
@@ -442,7 +439,7 @@ def rent(want, r, todo, keys, where, out, book, book_file, gpu, limit_s, max_uni
             print(f"colab: {len(todo)} ask(s) on a {gpu}; at most {limit_s / 60:.0f} min and {max_units:.3g} units (today: {day:.3g} of {DAY_UNITS} left). "
                   f"Going up: {len(files)} files, {len(job) / 1e6:.1f} MB ({len(pics)} pictures)", flush=True)
             with m:
-                work(m, job, keys, out, book, book_file, session, before, limit_s, max_units)
+                work(m, job, keys, out, book, book_file, session, before, limit_s, max_units, lambda units: charge(today, used + units))
         except Colab as e:
             problem = str(e)
         finally:
@@ -454,6 +451,7 @@ def rent(want, r, todo, keys, where, out, book, book_file, gpu, limit_s, max_uni
                     try:
                         time.sleep(5)
                         session["units"] = round(before - show_usage("after"), 2)
+                        charge(today, used + max(session["units"], session.get("units_by_clock", 0)))
                     except (Colab, SystemExit) as e:
                         print(f"imagegen: could not read the units after the run ({e})", file=sys.stderr)
                     book["sessions"].append(session)
@@ -471,7 +469,7 @@ def save(book, book_file):
     os.replace(tmp, book_file)
 
 
-def work(m, job, keys, out, book, book_file, session, before, limit_s, max_units):
+def work(m, job, keys, out, book, book_file, session, before, limit_s, max_units, count):
     """Send the job, then look about once a minute until it ends: print its log, bring back what is finished, mind the
     limits. Raises Colab when it ended any other way than well."""
     with tempfile.TemporaryDirectory() as td:
@@ -542,6 +540,7 @@ def work(m, job, keys, out, book, book_file, session, before, limit_s, max_units
                     used = max(used, before - balance)
             session["units_by_clock"] = round(rate * age / 3600, 2)
             spent = max(used, session["units_by_clock"])   # Google's count can lag, the clock cannot
+            count(spent)
             over = (f"the session's limit of {limit_s / 60:.0f} min" if age > limit_s else
                     f"{max_units:.3g} units" if spent >= max_units else
                     "no units left" if before - spent < 0.2 else None)
@@ -573,7 +572,7 @@ def work(m, job, keys, out, book, book_file, session, before, limit_s, max_units
 def command(what):
     try:
         show_usage("now")
-        print(f"colab today: {count_day():.2f} of {DAY_UNITS} units used")
+        print(f"colab today: {used_today():.2f} of {DAY_UNITS} units used by our batches")
         rows = sessions()
         for n, e, card in rows:
             print(f"  {n}  {card}  {e}")

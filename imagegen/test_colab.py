@@ -301,6 +301,7 @@ class Fake(unittest.TestCase):
         for k, cfg, why in (({"timeout": 4}, {}, "limit of 0 min"), ({"max_units": 1}, {"burn": 0.5}, "stopped at 1 units"),
                             ({"max_units": 0.01}, {"rate": 9999}, "stopped at 0.01 units"), ({}, {"units": 1, "burn": 0.5}, "no units left")):
             with self.subTest(why):
+                (self.tmp / "day.json").unlink(missing_ok=True)   # the made-up price above uses up a day
                 self.set(**{"units": 50, "burn": 0, "rate": 2, "t0": time.time(), **cfg})
                 end, text = self.make("lamp", **k)
                 self.assertIn(why, text)
@@ -313,26 +314,23 @@ class Fake(unittest.TestCase):
         self.assertEqual(self.calls("new"), [])
 
     def test_the_day_has_a_cap(self):
-        day = self.tmp / "day.json"
-        with contextlib.redirect_stdout(io.StringIO()):
-            for left, used in ((50, 0), (48, 2), (48, 2), (600, 2), (599.5, 2.5)):   # 600: the next month's units came
-                self.set(units=left)
-                colab.usage()
-                self.assertEqual(colab.count_day(), used)
+        day, today = self.tmp / "day.json", time.strftime("%Y-%m-%d")
         self.batch(60)
-        day.write_text(json.dumps({"day": time.strftime("%Y-%m-%d"), "used": 19, "left": 50}))
+        day.write_text(json.dumps({"day": today, "used": 19}))
         self.set(units=50, burn=0.5, t0=time.time())
         _, text = self.make("lamp", max_units=100)   # --max-units cannot go past the day
         self.assertIn("stopped at 1 units", text)
         self.assertEqual(self.running(), {})
+        self.assertGreaterEqual(json.loads(day.read_text())["used"], 20)
         n = len(self.calls("new"))
         end, _ = self.make("lamp")
         self.assertIn("today's 20 Colab units are used", end)
         self.assertEqual(len(self.calls("new")), n)
-        day.write_text(json.dumps({"day": "2026-01-01", "used": 20, "left": 50}))   # yesterday's do not count
+        day.write_text(json.dumps({"day": "2026-01-01", "used": 20}))   # another day's do not count
         self.batch(0)
         self.set(units=50, burn=0, t0=time.time())
         self.assertIsNone(self.make("lamp")[0])
+        self.assertEqual(json.loads(day.read_text())["day"], today)
 
     def test_not_signed_in(self):
         self.set(signed_out=True)
