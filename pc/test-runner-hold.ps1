@@ -15,12 +15,13 @@ if ($e) { throw "runner.ps1 does not parse: $($e[0].Message)" }
 $text = Get-Content $Runner -Raw
 $Root = Join-Path $env:TEMP ("holdtest-" + [guid]::NewGuid().ToString('n').Substring(0, 8))
 New-Item -ItemType Directory -Force $Root | Out-Null
-$Suffix = ''; $Lane = ''; $script:Warm = $null
+$Suffix = ''; $Lane = ''; $script:Warm = $null; $Jobs = Join-Path $Root 'jobs'
+$Tar = "$env:WINDIR\System32\tar.exe"
 # the settings block between "# ---- holds ----" and the first hold function
 $a = $text.IndexOf('# ---- holds ----'); $b = $text.IndexOf('function Get-PausedUntil')
 if ($a -lt 0 -or $b -lt $a) { throw 'runner.ps1 has no holds block' }
 Invoke-Expression $text.Substring($a, $b - $a)
-foreach ($f in 'Get-PausedUntil', 'Get-GpuMemory', 'Get-JobVram', 'Clear-WarmMemory', 'Get-GpuHold', 'Get-Hold', 'Set-Hold') {
+foreach ($f in 'Get-PausedUntil', 'Get-GpuMemory', 'Get-JobVram', 'Clear-WarmMemory', 'Get-GpuHold', 'Get-JobFile', 'Get-JobText', 'Get-JobKind', 'Read-JobKind', 'Get-RunningJob', 'Set-Beside', 'Get-BesideHold', 'Get-Hold', 'Set-Hold') {
     $fa = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $f }, $true)
     if (-not $fa) { throw "runner.ps1 has no function $f" }
     Invoke-Expression $fa.Extent.Text
@@ -100,6 +101,70 @@ try {
     Remove-Item $PauseFile
     Reset; $script:Mem = Card 24; $Lane = 'test'
     Check 'a lane runner does not look at the card' (($null -eq (Get-Hold $j)) -and $script:SmiCalls -eq 0)
+
+    # a film render on the main lane: a lane job waits for it, 30 min at most
+    function Main($name, $ps1, $state, $to = '') {
+        $d = (Job $name '{}').FullName; New-Item -ItemType Directory -Force "$d\work" | Out-Null
+        Set-Content "$d\work\job.ps1" $ps1; Set-Content "$d\status.json" ('{"state": "' + $state + '"}'); Set-Content (Get-JobFile $to) $name
+    }
+    $page = Job 'page' '{}'; Set-Content "$($page.FullName)\ready" ''
+    $draw = "'x'`n    & node render.mjs page out 90 30 1920 1080 index.html 2>&1"
+    Main 'film1' $draw 'running'
+    $why = Get-Hold $page
+    Check "a page job waits for a film render ($why)" ($why -like 'a film render runs (film1); page starts after it, or at *')
+    (Get-Item "$($page.FullName)\ready").LastWriteTime = (Get-Date).AddMinutes(-31)
+    Check 'after 30 minutes it starts beside the render' ($null -eq (Get-Hold $page))
+    (Get-Item "$($page.FullName)\ready").LastWriteTime = Get-Date
+    Main 'rooms' '& $env:BLENDER -b --factory-startup -P sets.py' 'running'
+    Set-Beside
+    Check 'and a job sent now is told so (runner.beside)' ((Get-Content $BesideFile) -eq 'film render rooms')
+    Check 'Blender counts' ((Get-Hold $page) -like 'a film render runs (rooms)*')
+    Main 'voice' '& python.exe -u film_pc.py   # after render.mjs' 'running'
+    Check 'a voice job does not' ($null -eq (Get-Hold $page))
+    Set-Beside
+    Check 'and runner.beside goes' (-not (Test-Path $BesideFile))
+    Main 'film2' $draw 'done'
+    Check 'a render that ended does not' ($null -eq (Get-Hold $page))
+    Set-Content (Get-JobFile '') 'gone'
+    Check 'a job folder that is gone does not' ($null -eq (Get-Hold $page))
+    Remove-Item (Get-JobFile '')
+    Check 'no main-job file: it starts' ($null -eq (Get-Hold $page))
+    Main 'film3' $draw 'running'; $Lane = ''; Reset; $script:Mem = Card 2
+    Check 'a main job never waits for a render' ($null -eq (Get-Hold $page))
+
+    # a video encode: page checks wait for one on the main lane, and one next on the main lane waits for a page check
+    $enc = "`$v = @('-an','-c:v','libx264','-threads','6')`n& `$env:FFMPEG -v error -y -i a.mp4 `$v out.mp4"
+    Main 'phone' $enc 'running'; $Lane = 'test'
+    Check 'a page job waits for an encode' ((Get-Hold $page) -like 'a video encode runs (phone); page starts after it*')
+    Main 'join' '& $env:FFMPEG -f concat -i list.txt -c copy final.mp4' 'running'
+    Check 'a join that encodes nothing is no encode' ($null -eq (Get-Hold $page))
+    Remove-Item (Get-JobFile ''); $Lane = ''
+    function Queued($name, $ps1) {   # as sent: job.ps1 only inside in.tar
+        $q = Job $name '{"timeout_s": 600}'; $w = Join-Path $Root "send-$name"; New-Item -ItemType Directory -Force $w | Out-Null
+        Set-Content "$w\job.ps1" $ps1; & $Tar -cf "$($q.FullName)\in.tar" -C $w .; Set-Content "$($q.FullName)\ready" ''; return $q
+    }
+    $q = Queued 'phone2' $enc; $q2 = Queued 'voice2' '& python.exe film_pc.py'
+    Check 'an encode with nothing beside it starts' ($null -eq (Get-Hold $q))
+    Main 'shelf' '& node check.mjs game' 'running' 'test'
+    (Get-Item "$($q.FullName)\ready").LastWriteTime = (Get-Date).AddHours(-3)
+    $why = Get-Hold $q
+    Check "an encode waits for a page check, however long it queued ($why)" ($why -like 'a page check runs (shelf); phone2 starts after it, or at *')
+    Check 'a voice job does not wait for a page check' ($null -eq (Get-Hold $q2))
+    Rename-Item "$($q.FullName)\in.tar" 'gone.tar'
+    Check 'the script of a held job is read once' ((Get-Hold $q) -like 'a page check runs (shelf)*')
+    $HoldSeen['phone2'] = (Get-Date).AddMinutes(-31)
+    Check 'after 30 minutes the encode starts' ($null -eq (Get-Hold $q))
+    Remove-Item (Get-JobFile 'test')
+
+    # a main job that has just started: its script is still only in in.tar, or not readable at all
+    $Lane = 'test'; Set-Content "$($page.FullName)\ready" ''
+    $q3 = Queued 'film4' $draw; Set-Content "$($q3.FullName)\status.json" '{"state": "running"}'; Set-Content (Get-JobFile '') 'film4'
+    Check 'a render not unpacked yet counts' ((Get-Hold $page) -like 'a film render runs (film4)*')
+    Set-Content "$($q2.FullName)\status.json" '{"state": "running"}'; Set-Content (Get-JobFile '') 'voice2'
+    Check 'a voice job not unpacked yet does not' ($null -eq (Get-Hold $page))
+    Remove-Item "$($q3.FullName)\in.tar"; Set-Content (Get-JobFile '') 'film4'
+    Check 'no script to read yet: taken for a render' ((Get-Hold $page) -like 'a film render runs (film4)*')
+    $Lane = ''
     $Lane = ''
 
     # Set-Hold: the file says since when and why; the same reason is not rewritten; none removes it

@@ -313,15 +313,17 @@ def op_mark_ready(job_id, timeout_s, lane="", vram_gb=None, first=False, priorit
 
 
 def op_lane_state(lane):
-    """'heartbeat_age running queued' for one lane runner, in one call (age -1: it has never run)."""
+    """'heartbeat_age running queued beside' for one lane runner, in one call (age -1: it has never run; beside 1: the
+    main lane has a film render or an encode going, so a job sent now would wait for it, pc/runner.ps1 Set-Beside)."""
     return (f"$b='{ROOT}/runner-{lane}.heartbeat'; "
             "$age = if (Test-Path $b) { [int]((Get-Date)-(Get-Item $b).LastWriteTime).TotalSeconds } else { -1 }; "
             f"$r = 0; $n = 0; Get-ChildItem '{JOBS}' -Directory | ForEach-Object {{ " + PS_LANE +
             f"if ($ln -ne '{lane}' -or -not (Test-Path (Join-Path $_.FullName 'ready'))) {{ return }}; "
             "$s = Join-Path $_.FullName 'status.json'; "
             "if (Test-Path $s) { if ((Get-Content $s -Raw | ConvertFrom-Json).state -eq 'running') { $r++ } } "
-            "elseif (-not (Test-Path (Join-Path $_.FullName 'cancel'))) { $n++ } }; \"$age $r $n\"",
-            "echo -1 0 0")   # Linux and Mac PCs have no lane runner yet
+            "elseif (-not (Test-Path (Join-Path $_.FullName 'cancel'))) { $n++ } }; "
+            f"$w = [int](Test-Path '{ROOT}/runner-{lane}.beside'); \"$age $r $n $w\"",
+            "echo -1 0 0 0")   # Linux and Mac PCs have no lane runner yet
 
 
 PS_LANE = ("$lf = Join-Path $_.FullName 'lane'; "
@@ -584,12 +586,12 @@ def op_move_runner(f):
 def lane_state(lane):
     """('free' | 'busy' | 'down', heartbeat age, running, queued) for a lane runner; one ssh, never wakes the PC."""
     try:
-        age, running, queued = (int(x) for x in on_pc(op_lane_state, lane).split())
+        age, running, queued, beside = (int(x) for x in on_pc(op_lane_state, lane).split())
     except SystemExit as err:
         if not str(err.code).startswith(NO_ANSWER):
             raise
         return "down", -1, 0, 0
-    state = "down" if not 0 <= age < 60 else "busy" if running or queued else "free"
+    state = "down" if not 0 <= age < 60 else "busy" if running or queued or beside else "free"
     return state, age, running, queued
 
 
@@ -597,7 +599,8 @@ def lane_line(lane, st):
     state, age, running, queued = st
     if state == "down":
         return f"{lane} lane: down ({'never started' if age < 0 else f'heartbeat {age}s ago'})"
-    return f"{lane} lane: {state}" + (f" ({running} running, {queued} queued)" if state == "busy" else "")
+    return f"{lane} lane: {state}" + (f" ({running} running, {queued} queued)" if running or queued
+                                       else " (it waits for a film render or an encode)" if state == "busy" else "")
 
 
 def cmd_lane(a):
@@ -1048,6 +1051,7 @@ def patient(fn, *args):
 SNAPSHOT = CONFIG.with_name(".pc-snapshot.json")
 WAIT_EVERY = {"running": 15, "next": 20, "queued": 60, "held": 150}   # seconds between looks, by what the job is doing
 PAUSED_MAX = 2 * 3600   # seconds of a `pcjob pause` that a queued job's --queue-max leaves out, at most
+BESIDE_HOLD = "starts after it, or at"   # pc/runner.ps1 Get-BesideHold: a job waits for a render, encode or page check, 30 min at most
 NOW_OR_NEVER = 300   # a --queue-max under this means "start now, or I run it elsewhere" (30 s in two tools): a pause counts
 WAITING = ("queued", "running", "cancelling")   # cancelling: the runner ends it within seconds
 
@@ -1143,7 +1147,8 @@ def cmd_wait(a):
     against --queue-max instead (default QUEUE_MAX), so a job stuck behind a long render is not given up on while
     it waits its turn (it used to be: the Mac stopped waiting, the job still ran later and nobody fetched it).
     Time in the queue while a `pcjob pause` is on does not count either, up to PAUSED_MAX: no job may start then, so a
-    short check with a 20-minute limit gave up behind a pause that had nothing to do with it. A --queue-max under
+    short check with a 20-minute limit gave up behind a pause that had nothing to do with it. The same for the time the
+    PC keeps a job from starting beside a film render, an encode or a page check (BESIDE_HOLD). A --queue-max under
     NOW_OR_NEVER counts it: that caller would rather have its answer now.
     It reads the job's own status first and when it ends; in between it looks through the shared snapshot."""
     ids_ok(a.id)
@@ -1178,11 +1183,17 @@ def cmd_wait(a):
             more = min(max(0.0, min(now, paused_until) - looked), leave_out - left_out)
             left_out, deadline = left_out + more, deadline + more
             paused_until = (snap.get("pause") or 0.0) if view and view[3] else 0.0
+            beside = not paused_until and BESIDE_HOLD in (view[2] if view else "")
+            if beside and said_pause != BESIDE_HOLD and left_out < leave_out:
+                print(f"pcjob: the PC lets another job end first; this wait doesn't count ({a.id})", flush=True)
+                said_pause = BESIDE_HOLD
             if paused_until and paused_until != said_pause and left_out < leave_out:
                 # not "<job>: ...": refresh-kit reads such a line as the job's state
                 print(f"pcjob: the PC is paused until {datetime.fromtimestamp(paused_until):%H:%M}; "
                       f"this wait doesn't count ({a.id})", flush=True)
                 said_pause = paused_until
+            if beside:
+                paused_until = float("inf")   # until a look no longer shows it
         else:
             paused_until = 0.0
         looked = now
@@ -1194,7 +1205,7 @@ def cmd_wait(a):
         if time.time() > deadline:
             limit = f"{queue_max}s in the queue" if state == "queued" else f"{a.max}s of running"
             if state == "queued" and left_out:
-                limit += f" (and {left_out / 60:.0f} min of a pause, not counted)"
+                limit += f" (and {left_out / 60:.0f} min of a pause or another job, not counted)"
             sys.exit(f"pcjob: gave up waiting after {limit}; job still {state} on the PC (pcjob status {a.id})")
         every = wait_every(state, *(view[1:] if view else (0, "", False)))
         time.sleep(every * random.uniform(0.85, 1.15))
