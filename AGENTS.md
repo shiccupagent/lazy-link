@@ -25,7 +25,7 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   the PC stays the default. One machine for the whole batch, so send everything in one ASKS.json. Needs Google's tool (`uv tool install google-colab-cli`), and
   the user signs in once by running `colab usage`; it uses the compute units of a plan they already have. Never run `colab pay`.
   The machine is stopped on every way out, and gives itself back after 15 minutes if this computer dies; it stops at `--max-units` (10 a batch), at `--timeout`
-  (the whole session), and at 20 units a day over all batches (`DAY_UNITS` in colab.py, counted in ~/.lazy-link-colab.json). Finished files are kept, the same command again makes only the rest, DIR/colab.json has minutes and units.
+  (the whole session), and at 20 units a day over all batches (`DAY_UNITS` in colab.py, counted in ~/.lazy-link-colab.json; only our own machine counts, also when others run on the account). Finished files are kept, the same command again makes only the rest, DIR/colab.json has minutes and units.
   Refused: a recipe with no `"colab"` entry in models.json, a blocked or gated model, another card than asked for, no units left.
   For when the PC sleeps or is held: a 2.5 to 3 s clip at 704x1280 takes 12 to 16 min on a T4 (3 to 6 on a 3090) and about 0.3 units, plus 6 min set-up per machine.
   Off unless you write `--on colab`. Clips only: no pictures there.
