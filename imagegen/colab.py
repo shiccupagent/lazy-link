@@ -32,6 +32,7 @@ SETUP_S, ASK_S = 1500, 900     # the default session limit: set-up, plus this pe
 LOOK_S = 45                    # one look waits this long on the machine for news
 LOST_S = 600                   # no answer for this long = give up (a lost line, not a lost machine)
 UNITS_EVERY_S = 120
+RATES = {"T4": 1.32, "L4": 2.62}   # units an hour of one machine, measured alone; used while other machines run beside ours
 CARD_WAIT_S, CARD_RETRY_S = 1800, 180   # no card free: ask again this often, for this long. It costs nothing
 MACHINES = 3                   # this many in a row that do not answer = give up
 DRIVER_MARGIN_S = 300          # the machine's own limit comes this much after ours
@@ -94,6 +95,12 @@ def usage():
     if not all(got):
         raise Colab("colab usage: could not read the units left")
     return float(got[0][1]), float(got[1][1]), int(got[2][1])
+
+
+def our_rate(gpu, total, machines):
+    """Units an hour of our machine. Google gives one sum for the whole account; with others running it is not only ours,
+    so then the table counts. A card without a row there keeps the sum: that stops early, never late."""
+    return total if machines <= 1 else min(total, RATES.get(gpu, total))
 
 
 def used_today():
@@ -428,11 +435,12 @@ def hire(job, keys, out, book, book_file, gpu, limit_s, max_units, wait_s=CARD_W
     """Rent one machine for a packed job, within every limit, and stop it on every way out. The job is any tar with a
     colab_job.py that writes the events work() reads; keys = {ask: what it is made from} of the asks to bring home."""
     session = {"card": gpu, "started": time.strftime("%Y-%m-%d %H:%M"), "asks": len(keys)}
-    problem, before, m = None, 0.0, Machine(gpu, min_vram_gb, wait_s)
+    problem, before, m = None, 0.0, Machine(gpu, min_vram_gb, wait_s)   # session["shared"]: another machine ran beside ours
     with signals(stop_now):
         try:
             units = usage()
             before = show_usage("before", units)
+            session["shared"] = units[2] > 0
             if before < 0.5:
                 sys.exit("imagegen: no Colab units left. Nothing started; they come back with the plan's next month.")
             today, used = time.strftime("%Y-%m-%d"), used_today()
@@ -457,7 +465,12 @@ def hire(job, keys, out, book, book_file, gpu, limit_s, max_units, wait_s=CARD_W
                 with signals(signal.SIG_IGN):
                     try:
                         time.sleep(5)
-                        session["units"] = round(before - show_usage("after"), 2)
+                        left = usage()
+                        show_usage("after", left)
+                        session["shared"] = session["shared"] or left[2] > 0
+                        # the account's balance also pays for the others: with one beside us only the clock is ours
+                        by_clock = session.get("units_by_clock") or round(RATES.get(gpu, 0) * session["minutes"] / 60, 2)
+                        session["units"] = by_clock if session["shared"] else round(before - left[0], 2)
                         charge(today, used + max(session["units"], session.get("units_by_clock", 0)))
                     except (Colab, SystemExit) as e:
                         print(f"imagegen: could not read the units after the run ({e})", file=sys.stderr)
@@ -488,7 +501,7 @@ def work(m, job, keys, out, book, book_file, session, before, limit_s, max_units
             parts.append(f"/content/{f.name}")
     cfg = {"parts": parts, "sha256": hashlib.sha256(job).hexdigest(), "limit_s": round(limit_s + DRIVER_MARGIN_S)}
     pid = m.python(START % (json.dumps(cfg), ROOT, MARK))["pid"]
-    n, off, answered, units_at, rate, used = 0, 0, time.time(), 0, 0.0, 0.0
+    n, off, answered, units_at, rate, alone, used, balance = 0, 0, time.time(), 0, 0.0, 0.0, 0.0, before
     trouble = []   # asks whose files did not come back: the others go on, and the run still ends as failed
     log = open(out / "_log.txt", "w", encoding="utf-8")
 
@@ -542,15 +555,21 @@ def work(m, job, keys, out, book, book_file, session, before, limit_s, max_units
             age = time.time() - m.began
             if time.time() - units_at > UNITS_EVERY_S:
                 with contextlib.suppress(Colab):   # the clock below still counts while Google does not answer
-                    balance, now, _ = usage()
-                    rate, units_at = max(rate, now), time.time()
-                    used = max(used, before - balance)
+                    balance, now, machines = usage()
+                    units_at = time.time()
+                    if machines > 1:
+                        session["shared"] = True
+                    else:
+                        alone = max(alone, now)
+                    rate = alone or max(rate, our_rate(m.gpu, now, machines))
+                    if not session.get("shared"):
+                        used = max(used, before - balance)
             session["units_by_clock"] = round(rate * age / 3600, 2)
             spent = max(used, session["units_by_clock"])   # Google's count can lag, the clock cannot
             count(spent)
             over = (f"the session's limit of {limit_s / 60:.0f} min" if age > limit_s else
                     f"{max_units:.3g} units" if spent >= max_units else
-                    "no units left" if before - spent < 0.2 else None)
+                    "no units left" if min(balance, before - spent) < 0.2 else None)
             try:
                 end = look(0 if over else LOOK_S)
             except Colab as e:

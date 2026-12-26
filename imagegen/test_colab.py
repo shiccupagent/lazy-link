@@ -23,9 +23,11 @@ if cfg.get("signed_out"):
     input("Enter the authorization code: ")
 if cmd == "usage":
     left = cfg["units"] - cfg.get("burn", 0) * (time.time() - cfg["t0"])
-    print(f"Current balance: {left:.2f} compute units\nUsage rate: {cfg.get('rate', 2) if ses else 0:.2f}/hr\nActive assignments: {len(ses)}")
+    others = cfg.get("others", 0)   # machines somebody else started on the same account
+    print(f"Current balance: {left:.2f} compute units\nUsage rate: {(cfg.get('rate', 2) if ses else 0) + 5 * others:.2f}/hr\nActive assignments: {len(ses) + others}")
 elif cmd == "sessions":
-    if not ses: print("[colab] No active sessions found on server.")
+    if not ses and not cfg.get("others"): print("[colab] No active sessions found on server.")
+    for i in range(cfg.get("others", 0)): print(f"[?] cpu-{i} | Hardware: CPU | Shape: STANDARD | Variant: DEFAULT")
     for e, n in ses.items(): print(f"[{n}] {e} | Hardware: T4 | Shape: STANDARD | Variant: GPU")
 elif cmd == "new":
     if cfg.get("new") == "refused":
@@ -304,6 +306,29 @@ class Fake(unittest.TestCase):
                 (self.tmp / "day.json").unlink(missing_ok=True)   # the made-up price above uses up a day
                 self.set(**{"units": 50, "burn": 0, "rate": 2, "t0": time.time(), **cfg})
                 end, text = self.make("lamp", **k)
+                self.assertIn(why, text)
+                self.assertEqual(self.running(), {})
+
+    def test_other_machines_on_the_account_are_not_our_units(self):
+        self.set(units=50, burn=0.5, rate=1.32, others=2, t0=time.time())   # the others empty the balance fast
+        end, text = self.make("lamp", max_units=0.3)
+        self.assertIsNone(end, text)
+        self.assertNotIn("stopped at", text)
+        last = json.loads((self.out / "colab.json").read_text())["sessions"][-1]
+        self.assertTrue(last["shared"])
+        self.assertLess(last["units"], 0.1)
+        self.assertLess(json.loads((self.tmp / "day.json").read_text())["used"], 0.1)
+        self.assertEqual([c for c in self.calls("stop") if "cpu-" in c], [])   # and nobody else's machine is stopped
+
+    def test_beside_others_our_own_limits_still_stop_it(self):
+        self.batch(60)
+        for k, cfg, rates, why in (({"max_units": 0.01}, {"rate": 9999}, {"T4": 9999}, "stopped at 0.01 units"),
+                                   ({"max_units": 0.01}, {"rate": 9999}, {}, "stopped at 0.01 units"),   # a card without a known price: the whole sum
+                                   ({}, {"units": 1, "burn": 0.5}, {"T4": 1.32}, "no units left")):
+            with self.subTest(why, rates=rates), mock.patch.object(colab, "RATES", rates):
+                (self.tmp / "day.json").unlink(missing_ok=True)
+                self.set(**{"units": 50, "burn": 0, "rate": 1.32, "others": 2, "t0": time.time(), **cfg})
+                _, text = self.make("lamp", **k)
                 self.assertIn(why, text)
                 self.assertEqual(self.running(), {})
 
