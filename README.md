@@ -287,6 +287,15 @@ before `quiet`, or use `./mac/pcjob quiet 21:00 --pause` for both). A job that i
 that waits does not lose its place: up to two hours of the pause are left out of its `--queue-max`.
 On a Windows PC, `./mac/pcjob pause 21:00 --lane main` holds only the big jobs, while short ones sent with `--lane test`
 go on; `./mac/pcjob pause off --lane main` lifts it.
+
+A program on the Windows PC can offer its own "I'm playing" button. It writes the end of the pause into `pause-until` in
+the runner's folder (`C:\lazylink`, unless you moved it), and beside it `owner-playing.json`: `{"since": s, "until": s, "open": false, "wrote": s, "before": 0}`,
+times in seconds since 1970, `open` true for "until I say so" (`until` is then far ahead), `wrote` the time it put into
+`pause-until`, `before` a pause that was there already. While its `until` is still to come, `pcjob pause off` or a shorter
+`pcjob pause` leaves that pause standing and says "the owner is playing until 22:00, the pause stays". Your own shorter
+pause is kept in `before`, so the program can put it back when the player stops early. To lift the player's pause on their
+word, delete `owner-playing.json` on the PC first, then run `./mac/pcjob pause off`. A `--lane` hold is separate, as always.
+
 `quiet 21:00 --pause` also works while a hold is on, so never lift a hold just to add the pause: a waiting `run` sends
 only after the hold has stayed off for about a minute, and never wakes the PC while one is set.
 

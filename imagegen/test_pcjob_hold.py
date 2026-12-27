@@ -100,6 +100,48 @@ class Ops(unittest.TestCase):
             pause("23:59", "main")
         self.assertEqual(len(calls), 5)
 
+    def test_the_owners_pause_stays(self):
+        """2026-12-27: a program on the PC pauses it for its owner; a timing run's `pause off` must not lift that."""
+        self.pc.OS_NAME, self.pc.QUIET = "windows", self.tmp / "quiet"
+        until, said, calls = datetime.now() + timedelta(hours=2), [""], []
+
+        def fake(op, *a, **k):
+            calls.append((op.__name__, *a))
+            return said[0]
+        self.pc.on_pc = fake
+
+        def run(cmd, **k):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                cmd(argparse.Namespace(**k))
+            return out.getvalue().strip()
+        said[0] = f"playing {int(until.timestamp())} False"
+        stays = f"the owner is playing until {until:%H:%M}, the pause stays"
+        soon = f"{datetime.now() + timedelta(minutes=30):%H:%M}"
+        for out in (run(self.pc.cmd_pause, until="off", lane=None), run(self.pc.cmd_quiet, until="off", pause=True)):
+            self.assertTrue(out.splitlines()[-1].startswith(stays), out)
+            self.assertIn("delete owner-playing.json", out)
+            self.assertNotIn("lifted: ", out)
+        for out in (run(self.pc.cmd_pause, until=soon, lane=None), run(self.pc.cmd_quiet, until=soon, pause=True)):
+            self.assertIn(f"{stays} (yours, until {soon},", out)
+        said[0] = f"playing {int(until.timestamp()) + 365 * 86400} True"   # until they say so: a year ahead, never shown
+        self.assertTrue(run(self.pc.cmd_pause, until="off", lane=None).startswith("the owner is playing until they stop, the pause stays"))
+        for word in ("lifted", "set", "", None):
+            self.assertIsNone(self.pc.owner_stays(word))
+        self.assertEqual({c[0] for c in calls}, {"op_pause"})
+
+    def test_the_pc_side_looks_at_the_owners_note(self):
+        off, on = self.pc.op_pause(None)[0], self.pc.op_pause(1893456000)[0]
+        for script, want in ((off, "$w = 0;"), (on, "$w = 1893456000;")):
+            self.assertIn("/owner-playing.json'", script)
+            self.assertIn(want, script)
+        for one_line in (self.pc.op_pause(None, "main")[0], self.pc.op_pause(1893456000, "main")[0]):
+            self.assertNotIn("owner-playing", one_line)
+
+    def test_a_far_pause_is_shown_with_its_date(self):
+        near, far = datetime.now() + timedelta(hours=3), datetime.now() + timedelta(days=365)
+        self.assertEqual(self.pc.clock(near), f"{near:%H:%M}")
+        self.assertEqual(self.pc.clock(far), f"{far:%Y-%m-%d %H:%M}")
+
     def test_the_pc_side_of_a_hold_of_one_line(self):
         every, main = self.pc.op_pause(1893456000)[0], self.pc.op_pause(1893456000, "main")[0]
         self.assertIn("/pause-until' '1893456000'", every)

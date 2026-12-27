@@ -17,7 +17,8 @@ the Mac sleeping never kills a job.
                                  PC's test lane runner instead of waiting behind it; Windows PC)
   pcjob lane [test]              is that lane free? exit 0 free, 1 busy, 2 down or PC not answering, 75 quiet hold
                                  (mac/sent/<id>.json notes what it makes: the folder's about.json
-                                 {"what", "for"}, its asks.json prompts, $PCJOB_FOR; for dashboards)
+                                 {"what", "for"}, its asks.json prompts, $PCJOB_FOR; what, for and
+                                 count also go to the PC, as about.json in the job's folder; for dashboards)
   pcjob cheap                    the cheap-electricity hours (live prices if cheap_feed is set), and whether they're on now
   pcjob status ID | list | log ID | wait ID [--max S] [--queue-max S] | fetch ID DEST | cancel ID | rm ID
   pcjob prune [--older-than 7d] [--legacy] [--yes]   list (with --yes: remove) finished jobs on the PC older than
@@ -32,7 +33,8 @@ the Mac sleeping never kills a job.
   pcjob pause [HH:MM | YYYY-MM-DDTHH:MM | off] [--lane main|test]   the PC's runners start no job until then (someone is
                                  using the PC); jobs still go there and wait; a running job goes on. `pcjob list` shows
                                  every hold. --lane: hold only that line, on its own: main = the big jobs wait while the
-                                 test lane goes on; `pause off` without --lane does not lift it (Windows PC)
+                                 test lane goes on; `pause off` without --lane does not lift it (Windows PC).
+                                 A pause the owner set on the PC itself (owner-playing.json) stays until its own end
 
 Every remote step is a named operation below with two strings: the PowerShell one (Windows)
 and the sh one (Linux and Mac). pc_os in config.json picks which one runs.
@@ -216,7 +218,8 @@ def on_pc(op, *args, check=True, timeout=120, stdin=None):
 
 
 def scp(src, dst, timeout=3600):
-    r = subprocess.run(["scp", "-q", "-o", "BatchMode=yes", src, dst], timeout=timeout)
+    """src: one path, or a list of them when dst is a folder."""
+    r = subprocess.run(["scp", "-q", "-o", "BatchMode=yes", *([src] if isinstance(src, str) else src), dst], timeout=timeout)
     if r.returncode != 0:
         sys.exit(f"pcjob: copy failed: {src} -> {dst}")
 
@@ -363,14 +366,48 @@ def op_holds():
 def op_pause(epoch, lane=""):
     """Write (epoch seconds) or remove (None) the PC's pause-until, which every runner reads before it starts a job; with a
     lane, pause-until-<lane>, which only that lane's runner reads ("main" = the main runner). A runner from before
-    lane holds would never look at that file, so setting one says 'old runner' there and writes nothing."""
+    lane holds would never look at that file, so setting one says 'old runner' there and writes nothing.
+    Without a lane, the owner's own pause wins (Windows): a program on the PC with an "I'm playing" button writes
+    owner-playing.json {"until": epoch, "open": true = until they say so, "wrote", "before"} beside it. While its until
+    is later than ours, that one is written and 'playing <until> <open>' said; ours goes into "before", the pause that
+    program puts back when the owner stops ("wrote" = what the file holds for them). Until 2026-12-27 a timing run that
+    lifted its own pause lifted theirs too."""
     f = ROOT + "/pause-until" + (f"-{lane}" if lane else "")
     if lane and epoch is not None:
         return (f"if (Select-String -LiteralPath '{RUNNER_DIR}/runner.ps1' -SimpleMatch 'LanePauseFile' -Quiet) "
                 f"{{ Set-Content '{f}' '{int(epoch)}'; 'set' }} else {{ 'old runner' }}", "echo 'old runner'")   # sh: no lanes there
     if epoch is None:
-        return (f"Remove-Item -Force -ErrorAction SilentlyContinue '{f}'; 'lifted'", "rm -f " + q(f) + "; echo lifted")
-    return (f"Set-Content '{f}' '{int(epoch)}'; 'set'", "printf '%s\\n' " + q(str(int(epoch))) + " > " + q(f) + " && echo set")
+        win, lin = f"Remove-Item -Force -ErrorAction SilentlyContinue '{f}'; 'lifted'", "rm -f " + q(f) + "; echo lifted"
+    else:
+        win, lin = f"Set-Content '{f}' '{int(epoch)}'; 'set'", "printf '%s\\n' " + q(str(int(epoch))) + " > " + q(f) + " && echo set"
+    if lane:
+        return win, lin
+    # Replace fails when the note is gone, so a pause the owner has just given back is never written again
+    return (f"$m = '{ROOT}/owner-playing.json'; $w = {int(epoch or 0)}; $o = 0; "
+            "try { $j = Get-Content $m -Raw -ErrorAction Stop | ConvertFrom-Json; $o = [int64][math]::Floor($j.until) } catch { }; "
+            "$p = $o -gt $w -and $o -gt [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); "
+            "if ($p) { try { $j | Add-Member -Force wrote $o; $j | Add-Member -Force before $w; "
+            "[IO.File]::WriteAllText(\"$m.new\", ($j | ConvertTo-Json -Compress)); "
+            "[IO.File]::Replace(\"$m.new\", $m, [NullString]::Value, $true) } "
+            "catch { $p = $false; Remove-Item -Force -ErrorAction SilentlyContinue \"$m.new\" } }; "
+            f"if ($p) {{ Set-Content '{f}' $o; \"playing $o $($j.open -eq $true)\" }} else {{ {win} }}", lin)
+
+
+def owner_stays(said, t=None):
+    """What to tell when op_pause left the owner's own pause standing ('playing <until> <open>'), or None. t: the end we
+    asked for, None for off."""
+    m = re.match(r"playing (\d+) (\w+)", said or "")
+    if not m:
+        return None
+    end = "they stop" if m.group(2) == "True" else clock(datetime.fromtimestamp(int(m.group(1))))
+    return (f"the owner is playing until {end}, the pause stays" +
+            (f" (yours, until {clock(t)}, goes on if they stop before that)" if t else
+             " (to lift it on their word: delete owner-playing.json on the PC, then pcjob pause off)"))
+
+
+def clock(t):
+    """HH:MM, with the date when that is not within a day."""
+    return f"{t:%H:%M}" if t.timestamp() - time.time() < 86400 else f"{t:%Y-%m-%d %H:%M}"
 
 
 def op_list_jobs(lane=""):
@@ -880,34 +917,41 @@ def claim_id(name):
     sys.exit(f"pcjob: no free job id for {base} (99 sends in one second?)")
 
 
-def note_sent(job_id, src, a):
-    """mac/sent/<id>.json: what a job makes and who it is for, read from the job folder as it is sent, so a
-    dashboard can say more than "imagegen". The folder's about.json ({"what": ..., "for": ...}) if the sender
-    wrote one; the prompts in its asks.json (imagegen's batch: {"name", "prompt"} or {"name", "params": {"prompt"}});
-    $PCJOB_FOR (who it is for); the sender's folder and the fetch folder. Kept 3 days. Never stops a job."""
+def job_note(src):
+    """{"what", "for", "count", "items"}: what a job makes and who it is for, as far as its folder says. Its about.json
+    ({"what": ..., "for": ...}) if the sender wrote one; the prompts in its asks.json (imagegen's batch: {"name",
+    "prompt"} or {"name", "params": {"prompt"}}); $PCJOB_FOR (who it is for). Never stops a job."""
+    rec = {"for": os.environ.get("PCJOB_FOR") or None, "what": None}
+    try:
+        about = json.loads((src / "about.json").read_text(encoding="utf-8-sig"))
+        if isinstance(about, dict):
+            rec["what"] = str(about.get("what") or "")[:300] or None
+            rec["for"] = rec["for"] or (str(about["for"])[:120] if about.get("for") else None)
+            if type(about.get("count")) is int:
+                rec["count"] = about["count"]
+    except (OSError, ValueError):
+        pass
+    try:
+        asks = json.loads((src / "asks.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        asks = None
+    if isinstance(asks, list):
+        items = []
+        for x in asks:
+            if isinstance(x, dict):
+                pr = x.get("params") if isinstance(x.get("params"), dict) else {}
+                p = x.get("prompt") or pr.get("prompt") or pr.get("text")
+                items.append({"name": str(x.get("name") or "")[:80], "prompt": str(p)[:600] if p else None})
+        rec["count"], rec["items"] = len(items), items[:40]
+    return rec
+
+
+def note_sent(job_id, note, a):
+    """mac/sent/<id>.json: job_note's answer, the sender's folder and the fetch folder, so a dashboard here can say more
+    than "imagegen". Kept 3 days. Never stops a job."""
     try:
         rec = {"id": job_id, "sent": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "cwd": os.getcwd(),
-               "fetch": str(Path(a.fetch).expanduser().resolve()) if getattr(a, "fetch", None) else None,
-               "for": os.environ.get("PCJOB_FOR") or None, "what": None}
-        try:
-            about = json.loads((src / "about.json").read_text(encoding="utf-8-sig"))
-            if isinstance(about, dict):
-                rec["what"] = str(about.get("what") or "")[:300] or None
-                rec["for"] = rec["for"] or (str(about["for"])[:120] if about.get("for") else None)
-        except (OSError, ValueError):
-            pass
-        try:
-            asks = json.loads((src / "asks.json").read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError):
-            asks = None
-        if isinstance(asks, list):
-            items = []
-            for x in asks:
-                if isinstance(x, dict):
-                    pr = x.get("params") if isinstance(x.get("params"), dict) else {}
-                    p = x.get("prompt") or pr.get("prompt") or pr.get("text")
-                    items.append({"name": str(x.get("name") or "")[:80], "prompt": str(p)[:600] if p else None})
-            rec["count"], rec["items"] = len(items), items[:40]
+               "fetch": str(Path(a.fetch).expanduser().resolve()) if getattr(a, "fetch", None) else None, **note}
         SENT.mkdir(exist_ok=True)
         tmp = SENT / f"{job_id}.json.new"
         tmp.write_text(json.dumps(rec, indent=1))
@@ -991,11 +1035,19 @@ def cmd_run(a):
                     continue
                 t.add(p, arcname=str(p.relative_to(src)), recursive=False)
         size = tar.stat().st_size
+        try:
+            note = job_note(src)
+        except Exception as e:   # a nicety: carry on with the job
+            note = {}
+            print(f"pcjob: could not read what {job_id} makes ({e})", file=sys.stderr)
+        # beside in.tar, before 'ready': a program on the PC can say what a waiting job makes without unpacking it
+        about = {k: note[k] for k in ("what", "for", "count") if note.get(k)}
+        (Path(td) / "about.json").write_text(json.dumps(about))
         on_pc(op_mkdir_job, job_id)
         print(f"sending {job_id} ({size / 1e6:.1f} MB)")
-        scp(str(tar), f"{HOST}:{JOBS}/{job_id}/in.tar")
+        scp([str(tar), *([str(Path(td) / "about.json")] if about else [])], f"{HOST}:{JOBS}/{job_id}/")
     on_pc(op_mark_ready, job_id, a.timeout, lane, getattr(a, "vram_gb", None), bool(getattr(a, "first", False)), priority)
-    note_sent(job_id, src, a)
+    note_sent(job_id, note, a)
     print(job_id)
     if a.wait or a.fetch:
         finish(job_id, a)
@@ -1210,7 +1262,7 @@ def cmd_wait(a):
                 said_pause = BESIDE_HOLD
             if paused_until and paused_until != said_pause and left_out < leave_out:
                 # not "<job>: ...": refresh-kit reads such a line as the job's state
-                print(f"pcjob: the PC is paused until {datetime.fromtimestamp(paused_until):%H:%M}; "
+                print(f"pcjob: the PC is paused until {clock(datetime.fromtimestamp(paused_until))}; "
                       f"this wait doesn't count ({a.id})", flush=True)
                 said_pause = paused_until
             if beside:
@@ -1511,13 +1563,12 @@ def cmd_pause(a):
               f"pcjob pause off --lane {lane} lifts it)")
         return
     if a.until == "off":
-        on_pc(op_pause, None)
-        print("pause lifted: the PC's runners start jobs again")
+        print(owner_stays(on_pc(op_pause, None)) or "pause lifted: the PC's runners start jobs again")
         return
     if a.until:
         t = parse_until("pause", a.until)
-        on_pc(op_pause, t.timestamp())
-        print(f"the PC's runners start no job until {t:%Y-%m-%d %H:%M} (running jobs go on; pcjob pause off lifts it)")
+        print(owner_stays(on_pc(op_pause, t.timestamp()), t) or
+              f"the PC's runners start no job until {t:%Y-%m-%d %H:%M} (running jobs go on; pcjob pause off lifts it)")
         return
     held = holds()
     print("\n".join(f"{k}: {v}" for k, v in held.items()) or "no runner is holding its queue")
@@ -1530,8 +1581,7 @@ def cmd_quiet(a):
         QUIET.unlink(missing_ok=True)
         print("quiet hold lifted")
         if pause:
-            on_pc(op_pause, None)
-            print("pause lifted: the PC's runners start jobs again")
+            print(owner_stays(on_pc(op_pause, None)) or "pause lifted: the PC's runners start jobs again")
         return
     if a.until:
         t = parse_until("quiet", a.until)
@@ -1541,8 +1591,8 @@ def cmd_quiet(a):
         if pause:   # this command's one ssh, made under its own hold, which refuses every other
             HOLD_BYPASS = True
             try:
-                on_pc(op_pause, t.timestamp(), timeout=30)
-                print(f"the PC's runners start no job until {t:%H:%M}")
+                print(owner_stays(on_pc(op_pause, t.timestamp(), timeout=30), t) or
+                      f"the PC's runners start no job until {t:%H:%M}")
             except SystemExit as err:   # the hold still stands: it is the part that keeps chats off the PC
                 print(f"pcjob: could not pause the PC's runners ({err.code}); jobs queued there may still start",
                       file=sys.stderr)
