@@ -124,6 +124,8 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   other programs hold more (2026-12-02: an art job beside the owner's 19 GB model blacked out their screen).
   `pcjob list` and `wait` say why a job waits (`holding since HH:MM: ...`). A pause does not use up a queued job's
   `--queue-max` (two hours at most); a limit under 5 minutes means "start now or never" and still counts it.
+  `./mac/pcjob pause HH:MM --lane main` holds only the main line (the big GPU jobs), while the test lane goes on; `pause off
+  --lane main` lifts it. It is a hold of its own: a `pause` set and lifted meanwhile leaves it standing (Windows PC).
 - Voice and music jobs run at above-normal CPU priority on a Windows PC, so tests beside them cannot starve the card; every
   other job stays at normal. A hand-made job of that kind asks with `pcjob run DIR --priority auto` (Python: `priority="auto"`); never
   for a film render or Blender, which would starve the tests. Pictures do not ask: no gain on 2026-12-23 with 9 to 16 of 20 cores

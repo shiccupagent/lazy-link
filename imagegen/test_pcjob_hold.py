@@ -71,6 +71,47 @@ class Ops(unittest.TestCase):
         self.assertEqual(self.sh(self.pc.op_pause, None).strip(), "lifted")
         self.assertFalse((self.tmp / "pause-until").exists())
 
+    def test_a_hold_of_one_line_is_a_file_of_its_own(self):
+        self.pc.OS_NAME = "windows"
+        said, calls = {"pause": "set", "lift": "lifted"}, []
+
+        def fake(op, *a, **k):
+            calls.append((op.__name__, *a))
+            return said["lift" if a[0] is None else "pause"]
+        self.pc.on_pc = fake
+
+        def pause(until, lane):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.pc.cmd_pause(argparse.Namespace(until=until, lane=lane))
+            return out.getvalue()
+        self.assertIn("main line starts no job until", pause("23:59", "main"))
+        self.assertEqual((calls[-1][0], calls[-1][2]), ("op_pause", "main"))
+        self.assertIn("main line's own hold is lifted", pause("off", "main"))
+        self.assertEqual(calls[-1], ("op_pause", None, "main"))
+        pause("23:59", None); pause("off", None)
+        self.assertEqual([len(c) for c in calls[-2:]], [2, 2])   # without --lane: the call it always was
+        said["pause"] = "old runner"   # nothing would have read the file: never say it holds
+        with self.assertRaises(SystemExit) as stop:
+            pause("23:59", "main")
+        self.assertIn("NOT held", str(stop.exception))
+        self.pc.OS_NAME = "linux"
+        with self.assertRaises(SystemExit):
+            pause("23:59", "main")
+        self.assertEqual(len(calls), 5)
+
+    def test_the_pc_side_of_a_hold_of_one_line(self):
+        every, main = self.pc.op_pause(1893456000)[0], self.pc.op_pause(1893456000, "main")[0]
+        self.assertIn("/pause-until' '1893456000'", every)
+        self.assertIn("/pause-until-main' '1893456000'", main)
+        self.assertIn("LanePauseFile", main)   # what a runner that knows such holds has in its script
+        runner = (Path(__file__).resolve().parents[1] / "pc" / "runner.ps1").read_text(encoding="utf-8")
+        self.assertIn("$LanePauseFile = Join-Path $Root \"pause-until-", runner)
+        self.assertNotIn("pause-until-main", self.pc.op_pause(None)[0])
+        self.assertIn("/pause-until-main'", self.pc.op_pause(None, "main")[0])
+        why = runner[runner.index('return "only the $n line is held'):].splitlines()[0]
+        self.assertNotIn("paused until", why)   # other tools read those words as a pause of every line
+
     @SH_ONLY
     def test_job_json_says_vram_only_when_given(self):
         self.sh(self.pc.op_mark_ready, "j1", 600, "", None)

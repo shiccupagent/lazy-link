@@ -285,6 +285,8 @@ Jobs already waiting on the PC still start during a quiet hold. To stop those to
 `./mac/pcjob pause 21:00` tells the PC's job runner to start nothing until then (one quick message to the PC, so set it
 before `quiet`, or use `./mac/pcjob quiet 21:00 --pause` for both). A job that is already running finishes, and a job
 that waits does not lose its place: up to two hours of the pause are left out of its `--queue-max`.
+On a Windows PC, `./mac/pcjob pause 21:00 --lane main` holds only the big jobs, while short ones sent with `--lane test`
+go on; `./mac/pcjob pause off --lane main` lifts it.
 `quiet 21:00 --pause` also works while a hold is on, so never lift a hold just to add the pause: a waiting `run` sends
 only after the hold has stayed off for about a minute, and never wakes the PC while one is set.
 

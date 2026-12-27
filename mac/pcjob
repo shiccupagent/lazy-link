@@ -29,8 +29,10 @@ the Mac sleeping never kills a job.
                                  run waits, every other command that would reach the PC refuses with exit 75.
                                  Jobs already queued there still start; --pause also pauses the PC's runners (one ssh,
                                  allowed under a hold: never `quiet off` first). A waiting run sends after ~1 min clear
-  pcjob pause [HH:MM | YYYY-MM-DDTHH:MM | off]   the PC's runners start no job until then (someone is using the PC);
-                                 jobs still go there and wait; a running job goes on. `pcjob list` shows every hold
+  pcjob pause [HH:MM | YYYY-MM-DDTHH:MM | off] [--lane main|test]   the PC's runners start no job until then (someone is
+                                 using the PC); jobs still go there and wait; a running job goes on. `pcjob list` shows
+                                 every hold. --lane: hold only that line, on its own: main = the big jobs wait while the
+                                 test lane goes on; `pause off` without --lane does not lift it (Windows PC)
 
 Every remote step is a named operation below with two strings: the PowerShell one (Windows)
 and the sh one (Linux and Mac). pc_os in config.json picks which one runs.
@@ -346,19 +348,26 @@ def sh_held():
 
 
 def op_holds():
-    """'<runner>\t<since> <why>' per runner that holds its queue (runner, runner-test ...), and 'pause\t<epoch>' while
-    a `pcjob pause` is set (passed or not: the runners ignore a passed one)."""
+    """'<runner>\t<since> <why>' per runner that holds its queue (runner, runner-test ...), 'pause\t<epoch>' while
+    a `pcjob pause` is set and 'pause-<lane>\t<epoch>' for one with --lane (passed or not: the runners ignore a passed one)."""
     return (f"Get-ChildItem '{ROOT}' -Filter 'runner*.hold' -ErrorAction SilentlyContinue | ForEach-Object {{ "
             "\"$($_.BaseName)`t$([string](Get-Content $_.FullName -TotalCount 1))\" }; "
-            f"if (Test-Path '{ROOT}/pause-until') {{ \"pause`t$([string](Get-Content '{ROOT}/pause-until' -TotalCount 1))\" }}",
+            f"if (Test-Path '{ROOT}/pause-until') {{ \"pause`t$([string](Get-Content '{ROOT}/pause-until' -TotalCount 1))\" }}; "
+            f"Get-ChildItem '{ROOT}' -Filter 'pause-until-*' -ErrorAction SilentlyContinue | ForEach-Object {{ "
+            "\"pause-$($_.Name.Substring(12))`t$([string](Get-Content $_.FullName -TotalCount 1))\" }",
             "for f in " + q(ROOT) + "/runner*.hold; do [ -f \"$f\" ] && printf '%s\\t%s\\n' \"$(basename \"$f\" .hold)\" "
             "\"$(head -n 1 \"$f\")\"; done; [ -f " + q(ROOT + "/pause-until") + " ] && printf 'pause\\t%s\\n' "
             "\"$(head -n 1 " + q(ROOT + "/pause-until") + ")\"; true")
 
 
-def op_pause(epoch):
-    """Write (epoch seconds) or remove (None) the PC's pause-until, which every runner reads before it starts a job."""
-    f = ROOT + "/pause-until"
+def op_pause(epoch, lane=""):
+    """Write (epoch seconds) or remove (None) the PC's pause-until, which every runner reads before it starts a job; with a
+    lane, pause-until-<lane>, which only that lane's runner reads ("main" = the main runner). A runner from before
+    lane holds would never look at that file, so setting one says 'old runner' there and writes nothing."""
+    f = ROOT + "/pause-until" + (f"-{lane}" if lane else "")
+    if lane and epoch is not None:
+        return (f"if (Select-String -LiteralPath '{RUNNER_DIR}/runner.ps1' -SimpleMatch 'LanePauseFile' -Quiet) "
+                f"{{ Set-Content '{f}' '{int(epoch)}'; 'set' }} else {{ 'old runner' }}", "echo 'old runner'")   # sh: no lanes there
     if epoch is None:
         return (f"Remove-Item -Force -ErrorAction SilentlyContinue '{f}'; 'lifted'", "rm -f " + q(f) + "; echo lifted")
     return (f"Set-Content '{f}' '{int(epoch)}'; 'set'", "printf '%s\\n' " + q(str(int(epoch))) + " > " + q(f) + " && echo set")
@@ -1072,8 +1081,9 @@ def op_snapshot():
 
 
 def read_snapshot(text, at):
-    """op_snapshot's output as {"key", "at", "jobs": [{"id", "state", "lane"}], "holds": {runner: text}, "pause"}."""
-    snap = {"key": f"{HOST} {ROOT} {JOBS}", "at": at, "jobs": [], "holds": {}, "pause": None}
+    """op_snapshot's output as {"key", "at", "jobs": [{"id", "state", "lane"}], "holds": {runner: text}, "pause",
+    "lane_pause": {lane: epoch}}."""
+    snap = {"key": f"{HOST} {ROOT} {JOBS}", "at": at, "jobs": [], "holds": {}, "pause": None, "lane_pause": {}}
     for line in text.splitlines():
         f = line.rstrip("\r").split("\t")
         if f[0] == "job" and len(f) == 4:
@@ -1081,6 +1091,11 @@ def read_snapshot(text, at):
         elif f[0] == "pause" and len(f) == 2:
             try:
                 snap["pause"] = float(f[1])
+            except ValueError:
+                pass
+        elif f[0].startswith("pause-") and len(f) == 2:
+            try:
+                snap["lane_pause"][f[0][6:]] = float(f[1])
             except ValueError:
                 pass
         elif f[0].startswith("runner") and len(f) >= 2 and "\t".join(f[1:]).strip():
@@ -1116,20 +1131,26 @@ def snapshot(max_age):
         return s
 
 
+def pause_end(snap, lane):
+    """When the pause that keeps this lane's jobs from starting ends (epoch seconds), or 0.0: `pcjob pause` holds every
+    lane, `pcjob pause --lane L` only L; the later end counts, a passed one is none."""
+    end = max(snap.get("pause") or 0.0, (snap.get("lane_pause") or {}).get(lane or "main") or 0.0)
+    return end if end > time.time() else 0.0
+
+
 def wait_view(snap, job_id):
-    """(state, jobs ahead in its lane, its runner's hold, paused) for job_id in a snapshot; state None if not listed.
+    """(state, jobs ahead in its lane, its runner's hold, pause_end) for job_id in a snapshot; state None if not listed.
     Ahead counts as queue_ahead does: queued or running jobs of the same lane listed before it."""
     me = next((j for j in snap["jobs"] if j["id"] == job_id), None)
     if me is None:
-        return None, 0, "", False
+        return None, 0, "", 0.0
     ahead = 0
     for j in snap["jobs"]:
         if j is me:
             break
         ahead += j["lane"] == me["lane"] and j["state"] in ("queued", "running")
     hold = snap["holds"].get("runner-" + me["lane"] if me["lane"] else "runner", "")
-    paused = bool(snap.get("pause")) and snap["pause"] > time.time()
-    return me["state"], ahead, hold, paused
+    return me["state"], ahead, hold, pause_end(snap, me["lane"])
 
 
 def wait_every(state, ahead, hold, paused):
@@ -1182,7 +1203,7 @@ def cmd_wait(a):
             # the part of the time since the last look that the pause seen then covered
             more = min(max(0.0, min(now, paused_until) - looked), leave_out - left_out)
             left_out, deadline = left_out + more, deadline + more
-            paused_until = (snap.get("pause") or 0.0) if view and view[3] else 0.0
+            paused_until = view[3] if view else 0.0
             beside = not paused_until and BESIDE_HOLD in (view[2] if view else "")
             if beside and said_pause != BESIDE_HOLD and left_out < leave_out:
                 print(f"pcjob: the PC lets another job end first; this wait doesn't count ({a.id})", flush=True)
@@ -1473,7 +1494,22 @@ def cmd_pause(a):
     """The PC's runners start no job until then (pc/runner.ps1 "Holds"): for a PC someone is using. Jobs still go to
     the PC and wait there; a job that is running goes on. Unlike quiet, this reaches the PC (one ssh), so it refuses
     during a quiet hold: pause first, then quiet, or `quiet HH:MM --pause`, which also works under a hold (it moves the
-    hold in one step, then makes its one ssh)."""
+    hold in one step, then makes its one ssh). With --lane only that line is held, by a file of its own, so a pause set
+    and lifted meanwhile (a timing run) leaves it standing, and it leaves the other lines alone."""
+    lane = getattr(a, "lane", None) or ""
+    if lane and OS_NAME != "windows":
+        sys.exit("pcjob: that PC has one runner, so --lane does not apply: pcjob pause HH:MM holds it")
+    if lane and a.until:
+        if a.until == "off":
+            on_pc(op_pause, None, lane)
+            print(f"the {lane} line's own hold is lifted (a pause for every line, if one is set, stays)")
+            return
+        t = parse_until("pause", a.until)
+        if on_pc(op_pause, t.timestamp(), lane).strip() != "set":
+            sys.exit("pcjob: NOT held: the PC's runner does not know --lane yet; run `pcjob push-runner` first")
+        print(f"the PC's {lane} line starts no job until {t:%Y-%m-%d %H:%M} (a running job goes on, other lines too; "
+              f"pcjob pause off --lane {lane} lifts it)")
+        return
     if a.until == "off":
         on_pc(op_pause, None)
         print("pause lifted: the PC's runners start jobs again")
@@ -1597,8 +1633,10 @@ def main():
     qu = sub.add_parser("quiet"); qu.add_argument("until", nargs="?", help="HH:MM (next one), YYYY-MM-DDTHH:MM, or off")
     qu.add_argument("--pause", action="store_true", help="also pause the PC's runners until then (one ssh, before the "
                     "hold); with off, lift that pause too")
-    sub.add_parser("pause", help="the PC's runners start no job until then; jobs wait there").add_argument(
-        "until", nargs="?", help="HH:MM (next one), YYYY-MM-DDTHH:MM, or off; nothing: show the holds")
+    pz = sub.add_parser("pause", help="the PC's runners start no job until then; jobs wait there")
+    pz.add_argument("until", nargs="?", help="HH:MM (next one), YYYY-MM-DDTHH:MM, or off; nothing: show the holds")
+    pz.add_argument("--lane", choices=["main", *sorted(LANES)], help="hold (or with off: free) only this line; the others go on "
+                    "(Windows PC)")
     for n in ("ping", "info", "wake", "push-runner", "cheap"):
         sub.add_parser(n)
     sub.add_parser("list").add_argument("--lane", choices=sorted(LANES), help="list that lane's jobs instead")

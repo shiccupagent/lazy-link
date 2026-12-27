@@ -79,6 +79,9 @@ class Snapshot(unittest.TestCase):
                                      "pause\t1764728100\r\n", 1.0)
         self.assertEqual([j["state"] for j in snap["jobs"]], ["done", "unread"])
         self.assertEqual(snap["holds"], {"runner": "2026-12-09T20:30:00.1-05:00 paused"})
+        self.assertEqual((snap["pause"], snap["lane_pause"]), (1764728100.0, {}))
+        snap = self.pc.read_snapshot("pause\t5\r\npause-main\t7\r\npause-test\tx\r\n", 1.0)
+        self.assertEqual((snap["pause"], snap["lane_pause"], snap["holds"]), (5.0, {"main": 7.0}, {}))
 
     def test_one_read_of_the_pc_serves_every_waiter(self):
         calls = []
@@ -106,13 +109,18 @@ class Snapshot(unittest.TestCase):
                          {"id": "c", "state": "done", "lane": ""}, {"id": "d", "state": "queued", "lane": ""},
                          {"id": "me", "state": "queued", "lane": ""}, {"id": "e", "state": "queued", "lane": ""}],
                 "holds": {"runner-test": "x why"}, "pause": None}
-        self.assertEqual(self.pc.wait_view(snap, "me"), ("queued", 2, "", False))
-        self.assertEqual(self.pc.wait_view(snap, "b"), ("running", 0, "x why", False))
-        self.assertEqual(self.pc.wait_view(snap, "gone"), (None, 0, "", False))
+        self.assertEqual(self.pc.wait_view(snap, "me"), ("queued", 2, "", 0.0))
+        self.assertEqual(self.pc.wait_view(snap, "b"), ("running", 0, "x why", 0.0))
+        self.assertEqual(self.pc.wait_view(snap, "gone"), (None, 0, "", 0.0))
         snap["pause"] = time.time() + 600
         self.assertTrue(self.pc.wait_view(snap, "me")[3])
         snap["pause"] = time.time() - 600   # a passed pause holds nothing
         self.assertFalse(self.pc.wait_view(snap, "me")[3])
+        end = time.time() + 900   # the main line held alone
+        snap["lane_pause"] = {"main": end}
+        self.assertEqual((self.pc.wait_view(snap, "me")[3], self.pc.wait_view(snap, "b")[3]), (end, 0.0))
+        snap["pause"] = end + 60   # and a longer pause of every line beside it
+        self.assertEqual((self.pc.wait_view(snap, "me")[3], self.pc.wait_view(snap, "b")[3]), (end + 60, end + 60))
 
 
 class Wait(unittest.TestCase):

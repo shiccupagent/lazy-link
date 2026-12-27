@@ -99,6 +99,26 @@ try {
     Set-Content $PauseFile 'soon'
     Check 'an unreadable pause is none' ($null -eq (Get-PausedUntil))
     Remove-Item $PauseFile
+
+    # a pause for one line only
+    $soon = [DateTimeOffset]::UtcNow.AddMinutes(30).ToUnixTimeSeconds()
+    Check 'the main runner reads pause-until-main' ((Split-Path $LanePauseFile -Leaf) -eq 'pause-until-main')
+    Set-Content $LanePauseFile $soon; Reset; $script:Mem = Card 0
+    Check 'the main line held alone: its job waits' ((Get-Hold $j) -like 'only the main line is held, until 20* (pcjob pause off --lane main lifts it)')
+    Check 'and that is not worded as a pause of every line' ((Get-Hold $j) -notmatch 'paused until|^pause:')
+    Set-Content $PauseFile $soon
+    Check 'a pause of every line is named first' ((Get-Hold $j) -like 'paused until *')
+    Remove-Item $PauseFile
+    Check 'lifting that one leaves the line held' ((Get-Hold $j) -like 'only the main line*')
+    $mainFile = $LanePauseFile; $Lane = 'test'; $LanePauseFile = Join-Path $Root 'pause-until-test'
+    Check 'the test lane goes on beside a held main line' ($null -eq (Get-Hold $j))
+    Set-Content $LanePauseFile $soon
+    Check 'the test lane can be held alone too' ((Get-Hold $j) -like 'only the test line is held*')
+    Remove-Item $LanePauseFile; $Lane = ''; $LanePauseFile = $mainFile
+    Set-Content $LanePauseFile ([DateTimeOffset]::UtcNow.AddMinutes(-1).ToUnixTimeSeconds())
+    Check 'a passed hold of the line is none' ($null -eq (Get-Hold $j))
+    Remove-Item $LanePauseFile
+
     Reset; $script:Mem = Card 24; $Lane = 'test'
     Check 'a lane runner does not look at the card' (($null -eq (Get-Hold $j)) -and $script:SmiCalls -eq 0)
 

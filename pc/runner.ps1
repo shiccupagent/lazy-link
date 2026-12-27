@@ -35,6 +35,7 @@ is a POST that makes it let go of its models without stopping (the memory check 
 
 Holds: the oldest queued job waits, and `pcjob list` says why (runner<-lane>.hold), while
   - C:\lazylink\pause-until holds a time still to come (`pcjob pause HH:MM`; both runners), or
+  - pause-until-main or pause-until-<lane> does (`pcjob pause HH:MM --lane main`; only that runner), or
   - (main runner only) the graphics card lacks the free memory the job needs: job.json "vram_gb" (0 = no GPU use),
     else the whole card less 8 GB. Checked again each minute. Windows does not say how much of the card each
     process holds, so a warm server of ours is freed (or stopped) before the card is judged full.
@@ -372,6 +373,7 @@ $WarmSlackGb = 1.5     # what a warm server may still hold with its models let g
 $Smi = @((Join-Path $env:WINDIR 'System32\nvidia-smi.exe'), 'C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe') |
     Where-Object { Test-Path $_ } | Select-Object -First 1
 $PauseFile = Join-Path $Root 'pause-until'
+$LanePauseFile = Join-Path $Root "pause-until-$(if ($Lane) { $Lane } else { 'main' })"   # this runner's own; pcjob looks for this name here
 $HoldFile = Join-Path $Root "runner$Suffix.hold"
 $script:HoldText = $null; $script:GpuWhy = $null; $script:GpuFor = $null; $script:GpuNext = [datetime]::MinValue
 $script:SmiWarned = $false
@@ -390,9 +392,9 @@ $PageRe = '(?im)^[^#\r\n]*\bcheck\.mjs\b'
 
 # The end of a `pcjob pause` (epoch seconds, so every runner reads it the same) in this PC's local time, or $null:
 # a passed or unreadable one is none.
-function Get-PausedUntil {
-    if (-not (Test-Path $PauseFile)) { return $null }
-    try { $t = [DateTimeOffset]::FromUnixTimeSeconds([long]([string](Get-Content $PauseFile -TotalCount 1)).Trim()) } catch { return $null }
+function Get-PausedUntil($file = $PauseFile) {
+    if (-not (Test-Path $file)) { return $null }
+    try { $t = [DateTimeOffset]::FromUnixTimeSeconds([long]([string](Get-Content $file -TotalCount 1)).Trim()) } catch { return $null }
     if ($t.UtcDateTime -gt [datetime]::UtcNow) { return $t.LocalDateTime }
     return $null
 }
@@ -512,6 +514,11 @@ function Get-BesideHold($next) {
 function Get-Hold($next) {
     $p = Get-PausedUntil
     if ($p) { return "paused until $($p.ToString('yyyy-MM-dd HH:mm')) (pcjob pause; pcjob pause off lifts it)" }
+    $p = Get-PausedUntil $LanePauseFile
+    if ($p) {   # never "paused until": tools read those words as a pause of every line
+        $n = if ($Lane) { $Lane } else { 'main' }
+        return "only the $n line is held, until $($p.ToString('yyyy-MM-dd HH:mm')) (pcjob pause off --lane $n lifts it)"
+    }
     if (-not $next) { return $null }
     if ($Lane) { return Get-BesideHold $next }   # lane jobs are short CPU and browser jobs: no memory check
     $why = Get-BesideHold $next
