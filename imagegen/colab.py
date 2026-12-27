@@ -30,6 +30,9 @@ DAY_UNITS = 20                 # and all batches of one day here, whatever --max
 LEDGER = Path.home() / ".lazy-link-colab.json"   # what was used today, counted on this computer for every checkout
 SETUP_S, ASK_S = 1500, 900     # the default session limit: set-up, plus this per ask (or the recipe's own colab.ask_s)
 LOOK_S = 45                    # one look waits this long on the machine for news
+TOOL_S = 30                    # the tool's own share of a call. It waits 10 s for its connection, then sends the code even without one: the code
+                               # is lost and it waits for ever (about 1 call in 100, 2026-12-25 to 27). A call this much over its time was lost
+STARTS = 3                     # so a start is sent up to this often; START itself lets only one of them begin
 LOST_S = 600                   # no answer for this long = give up (a lost line, not a lost machine)
 UNITS_EVERY_S = 120
 RATES = {"T4": 1.32, "L4": 2.62}   # units an hour of one machine, measured alone; used while other machines run beside ours
@@ -148,13 +151,17 @@ def stop_now(num, frame):
 class Machine:
     """`with Machine("L4") as m:` rents one, checks its card, and stops it on every way out."""
 
-    def __init__(self, gpu, min_vram_gb=0, wait_s=0):
-        self.gpu, self.min_vram_gb, self.wait_s = gpu, min_vram_gb, wait_s
+    def __init__(self, gpu, min_vram_gb=0, wait_s=0, machines=MACHINES):
+        self.gpu, self.min_vram_gb, self.wait_s, self.machines = gpu, min_vram_gb, wait_s, machines
         self.name, self.endpoint = None, None
         self.began = None      # set just before Google is asked for a machine
         self.maybe = False     # True from then on, until Google's own list says that none of ours is running
         self.card = gpu
         self.tries = 0
+        self.deaf_s = 0.0      # what machines that never answered ran before this one: they cost units too
+
+    def used_s(self):
+        return self.deaf_s + time.time() - self.began
 
     def __enter__(self):
         give_up, deaf = time.time() + self.wait_s, 0
@@ -168,8 +175,9 @@ class Machine:
                 time.sleep(CARD_RETRY_S)   # a signal ends this at once
             except Deaf as e:   # rent() has stopped it
                 deaf += 1
-                if self.maybe or deaf == MACHINES:
+                if self.maybe or deaf >= self.machines:
                     raise
+                self.deaf_s = self.used_s()
                 print(f"colab: {e}. Taking another one", flush=True)
 
     def rent(self):
@@ -231,9 +239,9 @@ class Machine:
         print(f"imagegen: THE COLAB MACHINE MAY STILL BE RUNNING and using units ({why or 'still on the list'}).\n"
               f"  Stop it: colab stop -s {self.endpoint or self.name}    See it: colab sessions", file=sys.stderr, flush=True)
 
-    def python(self, code, silent_s=120):
+    def python(self, code, silent_s=45):
         """Run code in the machine's notebook kernel; returns what it printed after MARK, as data."""
-        p = call(["exec", "-s", self.name, "--timeout", str(silent_s)], silent_s + 60, stdin=code)
+        p = call(["exec", "-s", self.name, "--timeout", str(silent_s)], silent_s + TOOL_S, stdin=code)
         hits = [s for s in p.stdout.splitlines() if s.startswith(MARK)]   # the tool may show a growing output twice
         for s in reversed(hits):
             with contextlib.suppress(ValueError):
@@ -245,15 +253,15 @@ class Machine:
         code = ("import json, os, subprocess\n"
                 "try:\n"
                 "    r = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total,driver_version', '--format=csv,noheader,nounits'],\n"
-                "                       capture_output=True, text=True, timeout=60)\n"
+                "                       capture_output=True, text=True, timeout=30)\n"
                 "    out = r.stdout.strip()\n"
                 "except Exception as e:\n"
                 "    out = ''\n"
                 f"print({MARK!r} + json.dumps({{'smi': out, 'ram': os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 1e9}}))\n")
-        for wait in (0, 15):
+        for wait in (0, 5, 15):
             time.sleep(wait)
             try:
-                info = self.python(code, 60)
+                info = self.python(code)
                 break
             except Colab as e:
                 why = str(e)
@@ -297,17 +305,26 @@ class Machine:
 # ---------------------------------------------------------------- one job
 
 START = """
-import hashlib, io, json, os, pathlib, subprocess, sys, tarfile
+import hashlib, io, json, os, pathlib, subprocess, sys, tarfile, time
 cfg = json.loads(%r)
 root = pathlib.Path(%r)
 data = b"".join(pathlib.Path(p).read_bytes() for p in cfg["parts"])
 if hashlib.sha256(data).hexdigest() != cfg["sha256"]:
     sys.exit("the job arrived damaged")
-(root / "job").mkdir(parents=True)
-tarfile.open(fileobj=io.BytesIO(data)).extractall(root / "job", filter="data")
-_lazy = subprocess.Popen([sys.executable, "-u", "colab_job.py", str(cfg["limit_s"])], cwd=root / "job", stdin=subprocess.DEVNULL,
-                         stdout=open(root / "driver.txt", "ab"), stderr=subprocess.STDOUT, start_new_session=True)
-print(%r + json.dumps({"pid": _lazy.pid}))
+try:
+    (root / "job").mkdir(parents=True)   # only one start can make it
+except FileExistsError:   # sent again, but the first one did begin: only its answer was lost
+    for _ in range(200):
+        if (root / "pid").exists():
+            break
+        time.sleep(0.1)
+else:
+    tarfile.open(fileobj=io.BytesIO(data)).extractall(root / "job", filter="data")
+    _lazy = subprocess.Popen([sys.executable, "-u", "colab_job.py", str(cfg["limit_s"])], cwd=root / "job", stdin=subprocess.DEVNULL,
+                             stdout=open(root / "driver.txt", "ab"), stderr=subprocess.STDOUT, start_new_session=True)
+    (root / "pid.part").write_text(str(_lazy.pid))
+    os.replace(root / "pid.part", root / "pid")
+print(%r + json.dumps({"pid": int((root / "pid").read_text())}))
 """
 
 LOOK = """
@@ -431,11 +448,12 @@ def rent(want, r, todo, keys, where, out, book, book_file, gpu, limit_s, max_uni
          r["colab"].get("min_vram_gb", r.get("min_vram_gb", 0)), f"{len(files)} files, {len(job) / 1e6:.1f} MB ({len(pics)} pictures)")
 
 
-def hire(job, keys, out, book, book_file, gpu, limit_s, max_units, wait_s=CARD_WAIT_S, min_vram_gb=0, what=""):
+def hire(job, keys, out, book, book_file, gpu, limit_s, max_units, wait_s=CARD_WAIT_S, min_vram_gb=0, what="", machines=MACHINES):
     """Rent one machine for a packed job, within every limit, and stop it on every way out. The job is any tar with a
-    colab_job.py that writes the events work() reads; keys = {ask: what it is made from} of the asks to bring home."""
+    colab_job.py that writes the events work() reads; keys = {ask: what it is made from} of the asks to bring home.
+    machines = 1: a machine that never answers ends the run, instead of another one being taken."""
     session = {"card": gpu, "started": time.strftime("%Y-%m-%d %H:%M"), "asks": len(keys)}
-    problem, before, m = None, 0.0, Machine(gpu, min_vram_gb, wait_s)   # session["shared"]: another machine ran beside ours
+    problem, before, m = None, 0.0, Machine(gpu, min_vram_gb, wait_s, machines)   # session["shared"]: another machine ran beside ours
     with signals(stop_now):
         try:
             units = usage()
@@ -459,7 +477,7 @@ def hire(job, keys, out, book, book_file, gpu, limit_s, max_units, wait_s=CARD_W
             problem = str(e)
         finally:
             if m.began:
-                session.update(card=m.card, minutes=round((time.time() - m.began) / 60, 1))
+                session.update(card=m.card, minutes=round(m.used_s() / 60, 1))
                 if problem or sys.exc_info()[1]:
                     session["ended"] = problem or str(sys.exc_info()[1])
                 with signals(signal.SIG_IGN):
@@ -489,6 +507,20 @@ def save(book, book_file):
     os.replace(tmp, book_file)
 
 
+def begin(m, start):
+    """Start the job and return its process number. No answer: look that the machine is still ours and send it again."""
+    for left in reversed(range(STARTS)):
+        try:
+            return m.python(start)["pid"]
+        except Colab as e:
+            if not left:
+                raise Colab(f"the job did not start, sent {STARTS} times ({e})")
+            if m.endpoint not in {x for _, x, _ in sessions()}:
+                raise Colab("the session ended early: Google took the machine back")
+            print(f"colab: the start got no answer, sending it again ({e})", flush=True)
+            time.sleep(5)
+
+
 def work(m, job, keys, out, book, book_file, session, before, limit_s, max_units, count):
     """Send the job, then look about once a minute until it ends: print its log, bring back what is finished, mind the
     limits. Raises Colab when it ended any other way than well."""
@@ -500,14 +532,14 @@ def work(m, job, keys, out, book, book_file, session, before, limit_s, max_units
             m.upload(f, f"/content/{f.name}")
             parts.append(f"/content/{f.name}")
     cfg = {"parts": parts, "sha256": hashlib.sha256(job).hexdigest(), "limit_s": round(limit_s + DRIVER_MARGIN_S)}
-    pid = m.python(START % (json.dumps(cfg), ROOT, MARK))["pid"]
+    pid = begin(m, START % (json.dumps(cfg), ROOT, MARK))
     n, off, answered, units_at, rate, alone, used, balance = 0, 0, time.time(), 0, 0.0, 0.0, 0.0, before
     trouble = []   # asks whose files did not come back: the others go on, and the run still ends as failed
     log = open(out / "_log.txt", "w", encoding="utf-8")
 
     def look(wait):
         nonlocal n, off, answered
-        a = m.python(LOOK % (ROOT, MARK, pid, n, off, wait), wait + 90)
+        a = m.python(LOOK % (ROOT, MARK, pid, n, off, wait), wait + 30)
         answered = time.time()
         n, off = n + len(a["events"]), a["off"]
         log.write(a["log"])
@@ -564,7 +596,7 @@ def work(m, job, keys, out, book, book_file, session, before, limit_s, max_units
                     rate = alone or max(rate, our_rate(m.gpu, now, machines))
                     if not session.get("shared"):
                         used = max(used, before - balance)
-            session["units_by_clock"] = round(rate * age / 3600, 2)
+            session["units_by_clock"] = round(rate * m.used_s() / 3600, 2)
             spent = max(used, session["units_by_clock"])   # Google's count can lag, the clock cannot
             count(spent)
             over = (f"the session's limit of {limit_s / 60:.0f} min" if age > limit_s else

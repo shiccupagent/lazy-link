@@ -54,10 +54,13 @@ else:
     if cfg.get("deaf", 0) >= len([1 for s in (D / "calls.txt").read_text().splitlines() if s.startswith("new")]):
         print("[colab] no kernel", file=sys.stderr); sys.exit(1)
     if cmd == "exec":
+        nth = len([1 for s in (D / "calls.txt").read_text().splitlines() if s.startswith("exec")])
+        if nth in cfg.get("lose", []): time.sleep(60)   # sent before there was a connection: the code is lost, and the tool waits
         code = sys.stdin.read().replace("/content/", str(D / "vm/content") + "/")
         code = code.replace("start_new_session=True)", "start_new_session=True); open(" + repr(str(D / "pids")) + " + '/' + str(_lazy.pid), 'w')")
         env = {**os.environ, "LAZY_COLAB_ROOT": str(D / "vm/content/lazy"), "PATH": str(D / "bin") + ":" + os.environ["PATH"]}
         r = subprocess.run([sys.executable, "-c", code], env=env, text=True, capture_output=True)
+        if nth in cfg.get("mute", []): time.sleep(60)   # it ran, and only its answer is lost
         sys.stdout.write(r.stdout); sys.stderr.write(r.stderr); sys.exit(r.returncode)
     if cmd == "upload": local(a[4]).parent.mkdir(parents=True, exist_ok=True); local(a[4]).write_bytes(pathlib.Path(a[3]).read_bytes())
     if cmd == "download":
@@ -272,6 +275,48 @@ class Fake(unittest.TestCase):
         end, text = self.make("vase")
         self.assertIn("does not answer", text)
         self.assertEqual((len(self.calls("new")), self.running()), (6, {}))
+
+    def lost(self, *names, **cfg):
+        """make() with some of the tool's calls lost: exec 1 asks for the card, exec 2 is the start, then come the looks"""
+        real = colab.call
+        self.set(**cfg)
+        with mock.patch.object(colab, "call", lambda args, timeout, *a, **k: real(args, 6 if args[0] == "exec" else timeout, *a, **k)):
+            end, text = self.make(*names)
+        return end, text, len(list((self.fake / "pids").glob("*")))
+
+    def test_a_lost_start_is_sent_again(self):
+        end, text, began = self.lost("lamp", lose=[1, 3, 5])   # the first question, the first start, a look
+        self.assertIsNone(end, text)
+        self.assertEqual((began, len(self.calls("new")), text.count("sending it again"), self.running()), (1, 1, 1, {}))
+
+    def test_a_start_with_a_lost_answer_does_not_run_twice(self):
+        end, text, began = self.lost("lamp", mute=[2, 3])
+        self.assertIsNone(end, text)
+        self.assertEqual((began, text.count("sending it again"), text.count("lamp is here"), self.running()), (1, 2, 1, {}))
+
+    def test_a_start_that_never_arrives(self):
+        end, text, began = self.lost("lamp", lose=[2, 3, 4])
+        self.assertIn("the job did not start, sent 3 times", text)
+        self.assertEqual((began, len(self.calls("new")), self.running()), (0, 1, {}))
+
+    def test_machines_that_never_answered_count_too(self):
+        self.set(deaf=2, new_s=1.5)
+        seen = []
+
+        def work(m, *a):
+            seen.append(m.deaf_s)
+            raise colab.Colab("far enough")
+        with mock.patch.object(colab, "work", work):
+            self.make("lamp")
+        self.assertGreaterEqual(seen[0], 3)
+        self.assertGreaterEqual(json.loads((self.out / "colab.json").read_text())["sessions"][-1]["minutes"], 0.1)   # 4.5 s, the last one alone has 1.5
+
+    def test_one_machine_only(self):
+        self.set(deaf=1)
+        with self.assertRaises(colab.Deaf), contextlib.redirect_stdout(io.StringIO()):
+            with colab.Machine("T4", machines=1):
+                pass
+        self.assertEqual((len(self.calls("new")), self.running()), (1, {}))
 
     def test_new_fails_but_google_started_one(self):
         self.set(new="said_no_but_did")
