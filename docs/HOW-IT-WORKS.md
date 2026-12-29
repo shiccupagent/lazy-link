@@ -34,7 +34,13 @@ So the Mac doesn't run jobs; it **drops them off**. A job is a folder with a `jo
 `pcjob run` packs it, copies it to `C:\lazylink\jobs\<id>\`, and writes a `ready` marker last.
 A scheduled task (the *runner*) runs as `lazylink` from boot, whether or not anyone is signed in, and:
 - runs one job at a time, oldest first; a job sent with `pcjob run --first`, or moved with `pcjob first ID`, goes ahead
-  of every job without it (for a deadline, such as a film's renders on its last evening). On Windows, a second runner
+  of every job without it (for a deadline, such as a film's renders on its last evening); `pcjob first ID --top` puts it
+  before those too;
+- lets short jobs go between the long ones (Windows): a job with a time limit of 10 minutes or less doesn't wait behind a
+  day of renders. After each long job, short ones run for up to 10 minutes in all, oldest first, then the next long job
+  starts. A short job that reaches its limit ends as "too long for short", which says nothing against the job: send it
+  again with a longer limit. Lazy Link's picture, sound and voice commands do both by themselves: a small batch gets a
+  short limit, and is sent again as a long job if that was not enough. On Windows, a second runner
   takes `--lane test` jobs (short CPU or browser jobs, at most 15 min each, so they run beside a long GPU job instead of waiting behind it);
 - keeps the PC awake while a job runs;
 - puts each job in a Windows *job object*, so a timeout or `pcjob cancel` ends the job and

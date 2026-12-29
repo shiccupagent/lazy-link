@@ -13,8 +13,15 @@ the whole process tree on timeout or when a 'cancel' file appears, then packs ou
 status.json is the state: queued -> running -> done | failed | timeout | cancelled.
 A job cancelled before it starts goes straight from queued to cancelled (seconds 0, empty out.tar).
 One job at a time, oldest first, except that a job with a 'first' file (`pcjob run --first`, `pcjob first ID`)
-goes ahead of every job without one (oldest first among them). When this file changes on disk the runner exits and the task's
+goes ahead of every job without one (oldest first among them), and one with a 'top' file (`pcjob first ID --top`) ahead of
+all of them (the one marked last first). When this file changes on disk the runner exits and the task's
 loop starts the new copy (that is how `pcjob push-runner` updates it).
+
+Short jobs (main runner): a job whose timeout_s is 600 or less may go before the long ones that wait, marked first or
+not: after each long job up to 600 s of them in all, oldest first (first marks before the others), and one starts only
+if its limit still fits in what is left of the 600. Then the next long job runs. So a long job loses at most 10 minutes,
+and a one-minute job no longer waits behind a day of film renders. A short job that reaches its limit ends as a timeout
+whose error says "too long for short": nothing is wrong with the job, send it again with a longer limit.
 
 Lanes: a job folder with a 'lane' file (one word, e.g. test) belongs to that lane's runner, not this one. The main
 runner starts one more copy of itself, `runner.ps1 -Lane test`, for short CPU/browser jobs (shelf checks, page
@@ -463,6 +470,46 @@ function Get-JobText($dir) {
     if (Test-Path $p) { return [IO.File]::ReadAllText($p) }
     return [string]((& $Tar -xOf (Join-Path $dir 'in.tar') './job.ps1' 'job.ps1' 2>$null) -join "`n")   # still queued: not unpacked yet
 }
+# ---- short jobs between the long ones ----
+$ShortMax = 600                  # seconds: a job with this limit or less is short
+$script:ShortLeft = $ShortMax    # how much of the short jobs' time since the last long job is left
+
+# job.json "timeout_s", or an hour when it says none.
+function Get-JobLimit($dir) {
+    $t = 3600
+    try { $t = [int](Get-Content (Join-Path $dir 'job.json') -Raw | ConvertFrom-Json).timeout_s } catch {}
+    if ($t -le 0) { $t = 3600 }
+    return $t
+}
+function Test-Short($limit) { return ($limit -gt 0 -and $limit -le $ShortMax) }
+# When the job was marked with `pcjob first ID --top` (milliseconds, this PC's clock), or 0: it is not.
+function Get-TopMark($dir) {
+    $f = Join-Path $dir 'top'
+    if (-not (Test-Path $f)) { return [long]0 }
+    try { return [long]([string](Get-Content $f -TotalCount 1)).Trim() } catch { return [long]1 }   # a mark all the same
+}
+# The job to start next from this runner's waiting jobs ($waiting: their folders), or $null.
+function Select-Next($waiting) {
+    $all = @($waiting | Where-Object { $_ })
+    if (-not $all) { return $null }
+    $top = $all | Where-Object { (Get-TopMark $_.FullName) -gt 0 } | Sort-Object { Get-TopMark $_.FullName } -Descending | Select-Object -First 1
+    if ($top) { return $top }
+    $line = @($all | Sort-Object @{ Expression = { -not (Test-Path (Join-Path $_.FullName 'first')) } }, CreationTime)
+    if ($Lane) { return $line[0] }
+    $long = $null
+    foreach ($j in $line) {
+        $limit = Get-JobLimit $j.FullName
+        if (Test-Short $limit) { if ($limit -le $script:ShortLeft) { return $j } }
+        elseif (-not $long) { $long = $j }
+    }
+    if ($long) { return $long }
+    return $line[0]   # only short jobs wait, so they keep nobody waiting
+}
+# After a job of $limit s that took $took s.
+function Set-ShortLeft($limit, $took) {
+    if (Test-Short $limit) { $script:ShortLeft = [math]::Max(0, $script:ShortLeft - [int][math]::Ceiling($took)) }
+    else { $script:ShortLeft = $ShortMax }
+}
 # What the job is, when it matters here: 'film render', 'video encode', 'page check', '' (none of these) or '?' (no script to read yet).
 function Get-JobKind($dir) {
     $n = Split-Path $dir -Leaf
@@ -581,8 +628,7 @@ function Set-Hold($why) {
 
 function Invoke-Job($dir) {
     $id = Split-Path $dir -Leaf
-    $timeout = 3600
-    try { $timeout = [int](Get-Content (Join-Path $dir 'job.json') -Raw | ConvertFrom-Json).timeout_s } catch {}
+    $timeout = Get-JobLimit $dir
     if ($Lane -and ($timeout -le 0 -or $timeout -gt $Lanes[$Lane])) { $timeout = $Lanes[$Lane] }
     $above = (Get-JobPriority $dir) -eq 'above'
     $st = @{ id = $id; state = 'running'; started = (Get-Date -Format o); timeout_s = $timeout; pid = $null; exit = $null; seconds = $null
@@ -625,6 +671,9 @@ function Invoke-Job($dir) {
             }
         }
         $st.exit = $p.ExitCode
+        if ($end -eq 'timeout' -and -not $Lane -and (Test-Short $timeout)) {
+            $st.error = "too long for short: it was not done after ${timeout} s. Nothing says the job is faulty: send it again with a limit over ${ShortMax} s (pcjob run --timeout 3600)"
+        }
         if ($end -eq 'done' -and $p.ExitCode -ne 0) { $end = 'failed' }
     } catch {
         $end = 'failed'; $st.error = "$_"
@@ -679,19 +728,20 @@ while ($true) {
     $open = Get-OpenJobs
     Skip-Cancelled $open
     Watch-Lanes
-    $next = $open |
+    $next = Select-Next ($open |
         Where-Object { (Test-Path (Join-Path $_.FullName 'ready')) -and -not (Test-Path (Join-Path $_.FullName 'status.json')) -and
-                       (Get-Lane $_.FullName) -eq $Lane } |
-        Sort-Object @{ Expression = { -not (Test-Path (Join-Path $_.FullName 'first')) } }, CreationTime | Select-Object -First 1
+                       (Get-Lane $_.FullName) -eq $Lane })
     try { Watch-Warm } catch { Write-Log "warm check failed: $_"; try { Stop-Warm 'its check failed' } catch {} }
     try { Set-Beside } catch { Write-Log "beside check failed: $_" }
     $why = $null
     try { $why = Get-Hold $next } catch { Write-Log "hold check failed: $_" }   # a broken check never blocks the queue
     Set-Hold $why
     if (-not $next -or $why) { Start-Sleep 2; continue }
+    $limit = Get-JobLimit $next.FullName; $took = [Diagnostics.Stopwatch]::StartNew()
     try { Invoke-Job $next.FullName }
     catch {
         Write-Log "runner error on $($next.Name): $_"
         try { Set-Status $next.FullName @{ id = $next.Name; state = 'failed'; error = "runner error: $_" } } catch {}
     }
+    Set-ShortLeft $limit $took.Elapsed.TotalSeconds
 }

@@ -4,8 +4,9 @@ fine detail"): a normal model's real shapes (brick faces, mortar, plank seams; r
 plus a touch of the picture's own fine detail (grain, pits).
 The normal models (2026-12-17, both Apache-2.0, sharing one base model): Comfy Tatami's normal LoRA for surfaces
 (recipe "normals"), Marigold V2 normals for objects and whole scenes (recipe "normals_scene"). Until 2026-12-17 this
-was MoGe-2, whose weights became non-commercial (CC BY-NC-SA 4.0). In a blind test on six game textures Tatami tied the
-plain classic() math and beat Marigold V2 on surfaces (Marigold left broad stripes on carpet).
+was MoGe-2, whose weights became non-commercial (CC BY-NC-SA 4.0). In blind tests on six game textures Tatami lost
+no view to the plain classic() math (a first judge called it a tie, a second gave Tatami one view) and beat Marigold V2
+on surfaces (Marigold left broad stripes on carpet).
 Needs numpy, scipy and Pillow on the computer that runs it (the Mac side; the PC only runs the model).
   classic(rgb)        -> height, normal from the picture's light/dark detail (alone it turns colour specks into fake bumps)
   source_detail(normal) -> the model's normal map with any overall tilt removed

@@ -138,7 +138,8 @@ def parser():
     ap.add_argument("--rounds", type=int, default=4, help="most times a line is said (default 4)")
     ap.add_argument("--respell", choices=("auto", "always", "never"), default="auto")
     ap.add_argument("--lexicon", default=str(HERE / "lexicon.json"))
-    ap.add_argument("--timeout", type=int, default=2 * 3600)
+    ap.add_argument("--timeout", type=int, help="seconds (default: 2 hours; up to 15 lines a short limit, so the PC runs "
+                    "them between its long jobs)")
     return ap
 
 
@@ -172,7 +173,8 @@ def main():
         sent = Path(td) / "sentences.json"
         sent.write_text(json.dumps(jobs, indent=1), encoding="utf-8")
         send = [HERE / "pc" / "describe_pc.py", HERE / "pc" / "check_pc.py", HERE / "ming.json", sent] + files
-        imagegen.send(send, ps1, [], "voice-describe", out, a.timeout, priority="auto")
+        imagegen.send(send, ps1, [], "voice-describe", out,
+                      a.timeout or imagegen.quick_limit(len(lines), 5 * max(a.rounds, 4), 2 * 3600), priority="auto")   # 8 lines took 123 s
     join = json.loads((out / "report.json").read_text(encoding="utf-8"))
     timing_path = out / "timing.json"
     timing = json.loads(timing_path.read_text(encoding="utf-8")) if timing_path.exists() else {}

@@ -128,6 +128,12 @@ macpc/) runs the same jobs with Metal/MPS; setup is untested on real hardware (d
   `--queue-max` (two hours at most); a limit under 5 minutes means "start now or never" and still counts it.
   `./mac/pcjob pause HH:MM --lane main` holds only the main line (the big GPU jobs), while the test lane goes on; `pause off
   --lane main` lifts it. It is a hold of its own: a `pause` set and lifted meanwhile leaves it standing (Windows PC).
+- **Give a small job an honest limit**: on a Windows PC a job with `--timeout 600` or less is short, and up to 10 minutes of short
+  jobs run after each long job, before the long ones that wait (marked first or not). One that reaches its limit ends as a
+  `timeout` whose error starts "too long for short": the job isn't faulty, send it again with a longer limit. imagegen
+  pictures, `make sfx|audio|normals` and the voice tools set short limits for small batches and resend by themselves (quick_limit).
+  `./mac/pcjob first ID` goes before the jobs without a mark; `first ID --top` before everything that waits, the last one
+  marked first. Test: `pc/test-runner-short.ps1` on the PC, `imagegen/test_short_jobs.py` here.
 - Voice and music jobs run at above-normal CPU priority on a Windows PC, so tests beside them cannot starve the card; every
   other job stays at normal. A hand-made job of that kind asks with `pcjob run DIR --priority auto` (Python: `priority="auto"`); never
   for a film render or Blender, which would starve the tests. Pictures do not ask: no gain on 2026-12-23 with 9 to 16 of 20 cores

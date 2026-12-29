@@ -200,7 +200,8 @@ def main():
     ap.add_argument("--voices", required=True); ap.add_argument("--out", required=True)
     ap.add_argument("--ref"); ap.add_argument("--ref-text", default="")
     ap.add_argument("--seed", type=int, default=20261209)
-    ap.add_argument("--timeout", type=int, default=3 * 3600)
+    ap.add_argument("--timeout", type=int, help="seconds (default: 3 hours; up to 12 takes a short limit, so the PC runs them "
+                    "between its long jobs)")
     ap.add_argument("--report-only", action="store_true", help="rebuild DIR/report.json from DIR/timing.json and heard.json")
     ap.add_argument("--install-only", action="store_true",
                     help="only install the engine and fetch its weights, on the PC's test lane (no graphics card, at most "
@@ -236,7 +237,8 @@ def main():
         files = [HERE / "pc" / "tryvoice_pc.py", HERE / "pc" / "listen_pc.py", t / "engine.json", t / "run.json", t / "lines.json"]
         if a.ref:
             files.append((Path(a.ref), "ref.wav"))
-        imagegen.send(files, ps1(), [], f"voice-try-{a.engine}", out, a.timeout, priority="auto")
+        imagegen.send(files, ps1(), [], f"voice-try-{a.engine}", out,
+                      a.timeout or imagegen.quick_limit(len(lines) * len(voices), 25, 3 * 3600), priority="auto")   # up to 28 s a take, 2026-12
     timing_p = out / "timing.json"
     if not timing_p.exists():
         sys.exit(f"tryvoice: no timing.json came back; see the job log in {out}")
@@ -287,7 +289,7 @@ def listen():
     """--listen DIR LINES.json: Whisper over takes made another way, then the same report"""
     ap = argparse.ArgumentParser(description="Whisper pass over existing takes")
     ap.add_argument("--listen", required=True, metavar="DIR"); ap.add_argument("lines")
-    ap.add_argument("--timeout", type=int, default=3600)
+    ap.add_argument("--timeout", type=int, help="seconds, with --gpu (default: an hour; up to 60 takes a short limit)")
     ap.add_argument("--gpu", action="store_true", help="Whisper on the graphics card, in the main queue: for more audio "
                     "than the CPU lane hears in its 15 min (2026-12-10: 36 lines timed out there on a busy PC)")
     a = ap.parse_args()
@@ -301,8 +303,9 @@ def listen():
         res = Path(td) / "res"
         files = [HERE / "pc" / "listen_pc.py"] + [(w, f"takes/{w.parent.name}/{w.name}") for w in wavs]
         if a.gpu:
-            lane_send(files, LISTEN_PS1.replace("$env:WHISPER_DEVICE = 'cpu'\n", ""), "voice-listen", res,
-                      lane="", vram_gb=6, timeout=a.timeout)
+            imagegen.with_limit(lambda limit: lane_send(files, LISTEN_PS1.replace("$env:WHISPER_DEVICE = 'cpu'\n", ""),
+                                                        "voice-listen", res, lane="", vram_gb=6, timeout=limit),
+                                a.timeout or imagegen.quick_limit(len(wavs), 5, 3600))   # 36 takes took 51 s
         else:   # Whisper on the CPU, on the test lane: no wait behind the GPU queue
             lane_send(files, LISTEN_PS1, "voice-listen", res)
         heard = json.loads((res / "heard.json").read_text(encoding="utf-8"))

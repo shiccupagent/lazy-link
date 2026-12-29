@@ -410,6 +410,7 @@
   "_doc": "converted ComfyUI templates (recipes/<template>.api.json, made by `imagegen.py convert`; the exception is moge_maps, hand-written: see its _doc); params map a short name to [node id, input]; fixed = always set",
   "sfx": {
    "version": 1,
+   "quick_s": 10, "_quick_s_doc": "seconds per ask, with room to spare, for the short limit of a small batch (imagegen.py quick_limit)",
    "label": "Stable Audio 3 small SFX",
    "licence": "Stability AI Community: free while yearly revenue < $1M; its text encoder t5gemma (google/t5gemma-b-b-ul2) is under the Gemma Terms of Use (commercial use allowed; follow the Gemma use policy and pass its terms on with any copy of the model)",
    "template": "audio_stable_audio_3_medium",
@@ -471,6 +472,7 @@
   },
   "audio": {
    "version": 1,
+   "quick_s": 15,
    "label": "Stable Audio 3 medium",
    "licence": "Stability AI Community: free while yearly revenue < $1M; its text encoder t5gemma (google/t5gemma-b-b-ul2) is under the Gemma Terms of Use (commercial use allowed; follow the Gemma use policy and pass its terms on with any copy of the model)",
    "template": "audio_stable_audio_3_medium",
@@ -549,6 +551,7 @@
   },
   "normals": {
    "version": 4,
+   "quick_s": 8,
    "label": "Comfy Tatami normal (picture of a surface to normal map)",
    "licence": "Apache-2.0: Comfy-Org/Comfy-Tatami card (licence apache-2.0), built on Qwen/Qwen-Image-Edit-2509 (Apache-2.0) and the Marigold v2 normals VAE and conditioning from huawei-bayerlab/marigold-v2-0 (Apache-2.0); checked at each publisher 2026-12-17",
    "template": "tatami_normals",

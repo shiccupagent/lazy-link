@@ -48,7 +48,7 @@ A cutout that keeps under models.json cutout.min_cover of the picture (an empty 
 fallback model; if still empty there is no -cutout.png, its timings.json row says "cutout": {"status": "failed"},
 timings.json "cutout_failed" lists it, and this prints CUTOUT FAILED (status "retried" = the fallback made it).
 """
-import argparse, importlib.machinery, importlib.util, json, os, shutil, sys, tempfile, time
+import argparse, importlib.machinery, importlib.util, json, math, os, shutil, sys, tempfile, time
 from argparse import Namespace
 from pathlib import Path
 
@@ -126,7 +126,7 @@ def send(files, ps1, want, name, out, timeout, sh=None, warm=False, secrets=(), 
     try:
         for n in secrets:
             pc.put_secret(n)
-        _send(pc, files, ps1, want, name, out, timeout, sh, warm, priority)
+        with_limit(lambda limit: _send(pc, files, ps1, want, name, out, limit, sh, warm, priority), timeout)
     finally:
         while left:
             pc.drop_secret(left.pop())
@@ -182,21 +182,54 @@ def _send(pc, files, ps1, want, name, out, timeout, sh, warm, priority=None):
               file=sys.stderr, flush=True)
 
 
-def job_timeout(timeout, n, per_ask, what):
-    """--timeout, or one that grows with the batch: an hour, or 600 s + 1.25 x the expected time, whichever is longer
+QUICK_S, QUICK_BASE, TOO_LONG = 600, 300, "too long for short"   # pc/runner.ps1: a job with a limit of 600 s or less is short
+
+
+class Quick(int):
+    """A small job's limit, chosen by us; .long = the limit it gets when that proves too short (with_limit)."""
+
+
+def quick_limit(n, per_item, long):
+    """The limit of a small job: QUICK_BASE (starting, loading the model, a slow day) + per_item s each. At QUICK_S or
+    less the PC runs it between the long jobs instead of behind them; else, or on a PC without that, `long`."""
+    t = QUICK_BASE + math.ceil(n * per_item)
+    if t > QUICK_S or load_pcjob().POSIX:
+        return long
+    q = Quick(t)
+    q.long = long
+    return q
+
+
+def with_limit(go, timeout):
+    """go(timeout). A limit we chose ourselves that proves too short (a first download, a slow PC) is no fault of the job:
+    it goes again, once, with the long one."""
+    try:
+        return go(timeout)
+    except SystemExit as e:
+        if not (isinstance(timeout, Quick) and TOO_LONG in str(e.code)):
+            raise
+        print(f"imagegen: not done within {int(timeout)} s; sent again as a long job, limit {timeout.long} s", flush=True)
+        return go(timeout.long)
+
+
+def job_timeout(timeout, n, per_ask, what, quick_s=0):
+    """--timeout, or one that grows with the batch: an hour, or 600 s + 1.25 x the expected time, whichever is longer;
+    a small batch (quick_s: seconds per ask, with room to spare) gets a short one, quick_limit
     (2026-11-14: 36 music takes at ~295 s each hit the flat one-hour default after 12)."""
     if timeout:
         return timeout
     t = max(3600, 600 + round(1.25 * n * per_ask))
     if t > 3600:
         print(f"imagegen: timeout {t} s ({n} {what} at about {per_ask} s each; --timeout to change)")
-    return t
+    return quick_limit(n, quick_s, t) if quick_s else t
 
 
 def run(asks, keys, out, timeout, inputs=()):
     """inputs: local pictures the asks name in "init" / "mask" / "refs" (sent beside asks.json)."""
     out = Path(out).expanduser().resolve()
-    timeout = job_timeout(timeout, len(asks) * len(keys), MODELS.get("picture_s", 90), "pictures")
+    big = sum(max(1, x.get("w", 1024) * x.get("h", 1024) / 1024 ** 2) for x in asks) * len(keys)   # in 1024 px pictures
+    # 2026-12-29, 34 batches on a 3090: 3 pictures 34-165 s, 6 up to 404 s, 12 up to 343 s
+    timeout = job_timeout(timeout, len(asks) * len(keys), MODELS.get("picture_s", 90), "pictures", 30 * big / max(1, len(asks) * len(keys)))
     with tempfile.TemporaryDirectory() as td:
         a = Path(td) / "asks.json"
         json.dump(asks, open(a, "w"), indent=1)
@@ -329,7 +362,7 @@ def make(key, asks, out, timeout, on="pc", gpu=None, max_units=None, wait_min=No
         except ImportError as e:
             sys.exit(f"imagegen make: nothing sent, facet needs numpy and Pillow on this computer (pip3 install numpy pillow): {e}")
     if on == "pc":
-        timeout = job_timeout(timeout, len(asks), r.get("ask_s", 0), "asks")
+        timeout = job_timeout(timeout, len(asks), r.get("ask_s", 0), "asks", r.get("quick_s", 0))
     for x in asks:   # video: "seconds" -> the frame count the model takes (4n + 1)
         p = x.get("params", {})
         if "fps" in r and "seconds" in p:

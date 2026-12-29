@@ -21,6 +21,10 @@ the Mac sleeping never kills a job.
                                  count also go to the PC, as about.json in the job's folder; for dashboards)
   pcjob cheap                    the cheap-electricity hours (live prices if cheap_feed is set), and whether they're on now
   pcjob status ID | list | log ID | wait ID [--max S] [--queue-max S] | fetch ID DEST | cancel ID | rm ID
+  pcjob first ID [--top]         a waiting job goes ahead of every job not marked so (oldest first among the marked);
+                                 --top: ahead of those too, and of the short jobs (the one marked last first; Windows PC).
+                                 A job with --timeout 600 or less is short: up to 10 min of them run after each long job,
+                                 so give small jobs an honest limit. Reaching it ends the job as "too long for short"
   pcjob prune [--older-than 7d] [--legacy] [--yes]   list (with --yes: remove) finished jobs on the PC older than
                                  that whose results this Mac fetched; --legacy also counts done/failed/timeout jobs
                                  from before fetches were marked (2026-11-11) as fetched; never a cancelled or running job
@@ -496,10 +500,17 @@ def cmd_secret(a):
         sys.exit(0 if has else 1)
 
 
-def op_first(job_id):
+def op_first(job_id, top=False):
     """A 'first' file in a queued job's folder: its runner takes it before every job without one (oldest first among
-    them). For a deadline, e.g. a film's renders on its last evening; a job that already started is not touched."""
+    them). For a deadline, e.g. a film's renders on its last evening; a job that already started is not touched.
+    top: a 'top' file as well, with the PC's own time in it: before every other job, the one marked last first. A runner
+    from before 2026-12-29 would never look at that file, so 'old runner' is said there and nothing is written."""
     d = JOBS + "/" + job_id
+    if top:
+        return (f"if (Test-Path '{d}/status.json') {{ 'started already' }} elseif (-not (Test-Path '{d}/ready')) {{ 'not there' }} "
+                f"elseif (-not (Select-String -LiteralPath '{RUNNER_DIR}/runner.ps1' -SimpleMatch 'Get-TopMark' -Quiet)) {{ 'old runner' }} "
+                f"else {{ Set-Content '{d}/top' ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()); Set-Content '{d}/first' x; 'top' }}",
+                "echo 'old runner'")   # sh: those runners have no top mark
     return (f"if (Test-Path '{d}/status.json') {{ 'started already' }} else {{ Set-Content '{d}/first' x; 'first' }}",
             "if [ -f " + q(d + "/status.json") + " ]; then echo 'started already'; else echo x > " + q(d + "/first")
             + " && echo first; fi")
@@ -1347,7 +1358,11 @@ def cmd_cancel(a):
 
 def cmd_first(a):
     ids_ok(a.id)
-    print(f"{a.id}: " + on_pc(op_first, a.id).strip())
+    said = on_pc(op_first, a.id, bool(getattr(a, "top", False))).strip()
+    print(f"{a.id}: {said}")
+    if said in ("old runner", "not there"):
+        sys.exit("pcjob: nothing changed: " + ("this PC's runner knows no --top (pcjob push-runner on a Windows PC)"
+                                               if said == "old runner" else "no such waiting job on the PC"))
 
 
 def cmd_rm(a):
@@ -1670,7 +1685,8 @@ def main():
                    "among them); for a deadline, not for everyday work")
     for n in ("status", "log", "cancel", "rm"):
         sub.add_parser(n).add_argument("id")
-    sub.add_parser("first", help="move a queued job ahead of every job without --first").add_argument("id")
+    fi = sub.add_parser("first", help="move a queued job ahead of every job without --first"); fi.add_argument("id")
+    fi.add_argument("--top", action="store_true", help="ahead of the jobs marked first and the short ones too; the one marked last goes first")
     w = sub.add_parser("wait"); w.add_argument("id"); w.add_argument("--max", type=int, default=7200, help="seconds of running")
     w.add_argument("--queue-max", type=int, default=QUEUE_MAX, help="seconds of waiting in the queue first")
     f = sub.add_parser("fetch"); f.add_argument("id"); f.add_argument("dest")
